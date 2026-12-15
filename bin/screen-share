@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+dir="$HOME/.config/screen-share"
+usage() {
+  echo "Usage: screen-share HOST [--password|--disconnect|--check] or screen-share --list" >&2
+  exit 2
+}
+[[ -s "$dir/hosts" ]] || { echo "Run bash install/screen-share.sh --restore first." >&2; exit 1; }
+if [[ ${1:-} == --list ]]; then
+  awk '$1=="Host"{print substr($0,6)}' "$dir/hosts"
+  exit
+fi
+[[ $# -ge 1 && $# -le 2 && $1 =~ ^[a-zA-Z0-9_.-]+$ ]] || usage
+host=$1
+# A private SSH inventory supplies aliases, login names and optional tunnel metadata.
+route=$(awk -v h="$host" '
+  $1=="Host" {matched=0; for(i=2;i<=NF;i++) if($i==h) matched=1}
+  matched && $1=="HostName" {target=$2}
+  matched && $1=="#" && $2=="tunnel" {port=$3; name=$4}
+  END {if(target) print target,port,name}
+' "$dir/hosts")
+[[ -n "$route" ]] || usage
+read -r target port name <<< "$route"
+[[ "$target" =~ ^[a-zA-Z0-9_.-]+$ ]] || usage
+if [[ -z "$port" ]]; then
+  [[ $# == 1 ]] || usage
+  exec open "vnc://$target"
+fi
+[[ $port =~ ^[0-9]+$ && $name =~ ^[a-zA-Z0-9_-]+$ ]] || usage
+socket="$dir/$name.sock"
+ssh_args=(-F "$dir/hosts" -S "$socket")
+case "${2:-}" in
+  --password)
+    [[ -t 1 ]] || { echo 'Use a terminal to display the password.' >&2; exit 1; }
+    exec cat "$dir/$name" ;;
+  --disconnect) exec ssh "${ssh_args[@]}" -O exit "$host" ;;
+  --check|'') ;;
+  *) usage ;;
+esac
+if ! ssh "${ssh_args[@]}" -O check "$host" >/dev/null 2>&1; then
+  ssh "${ssh_args[@]}" -M -o ControlPersist=120 -o ExitOnForwardFailure=yes \
+    -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+    -L "127.0.0.1:$port:127.0.0.1:5900" "$host" 'echo connected' >/dev/null
+fi
+if [[ ${2:-} == --check ]]; then
+  IFS= read -r -t 8 banner < "/dev/tcp/127.0.0.1/$port"
+  [[ "$banner" == "RFB "* ]] || { echo "No VNC response from $host" >&2; exit 1; }
+  echo "$host: $banner"
+  exit
+fi
+echo "If prompted, run screen-share $host --password in your terminal. You can save it in Keychain."
+exec open "vnc://127.0.0.1:$port"

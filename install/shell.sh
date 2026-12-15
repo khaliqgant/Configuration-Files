@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+set -e
+if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
+    $dry git clone --depth 1 https://github.com/ohmyzsh/ohmyzsh.git "$HOME/.oh-my-zsh"
+fi
 bash symlinks.sh
 echo "adding zsh plugins"
 zshes=$(<data/zshPlugins.txt)
@@ -16,8 +20,4 @@ do
 done
 
 echo "copying zsh config to plugins"
-# sudo rm in case files are root-owned from a prior sudo run
-for f in ~/Configuration-Files/install/config/zsh/*; do
-    $dry sudo rm -f ~/.oh-my-zsh/custom/$(basename "$f")
-done
-$dry cp ~/Configuration-Files/install/config/zsh/* ~/.oh-my-zsh/custom/
+$dry cp "$HOME/Configuration-Files/install/config/zsh/"* "$HOME/.oh-my-zsh/custom/"

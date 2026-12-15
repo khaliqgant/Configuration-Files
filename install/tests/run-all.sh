@@ -16,6 +16,7 @@ echo "========================================"
 echo "  Full Dry-Run Integration Test"
 echo "========================================"
 bash "$SCRIPT_DIR/main.sh"
+bash "$SCRIPT_DIR/screen-share.sh"
 
 echo ""
 echo "========================================"
@@ -31,6 +32,7 @@ for test in apps npms repos shell symlinks vim gem pip mysql macos-defaults mise
             echo "  PASS: $test dry-run succeeded"
         else
             echo "  FAIL: $test dry-run failed"
+            exit 1
         fi
     fi
 done

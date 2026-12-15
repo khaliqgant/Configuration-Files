@@ -4,7 +4,7 @@
 # Run: bash install/check.sh
 #
 
-CONFIG_DIR=~/Configuration-Files
+CONFIG_DIR=$(cd "$(dirname "$0")/.." && pwd)
 DATA_DIR="$CONFIG_DIR/install/data"
 
 # Counters
@@ -33,49 +33,10 @@ section "Homebrew"
 if command -v brew >/dev/null 2>&1; then
     pass "Homebrew installed"
 
-    if [ -f "$CONFIG_DIR/Brewfile" ]; then
-        installed_formulae=$(brew list --formula 2>/dev/null)
-        installed_casks=$(brew list --cask 2>/dev/null)
-
-        missing_formulae=""
-        missing_casks=""
-
-        while IFS= read -r line; do
-            # Skip comments, empty lines, taps
-            case "$line" in
-                ""|\#*|tap*) continue ;;
-            esac
-
-            # Extract package name from brew "pkg" or cask "pkg" lines
-            pkg=$(echo "$line" | sed -n 's/^brew ["\x27]\([^"\x27]*\)["\x27].*/\1/p')
-            if [ -n "$pkg" ]; then
-                if ! echo "$installed_formulae" | grep -qw "$pkg"; then
-                    missing_formulae="$missing_formulae $pkg"
-                fi
-                continue
-            fi
-
-            pkg=$(echo "$line" | sed -n 's/^cask ["\x27]\([^"\x27]*\)["\x27].*/\1/p')
-            if [ -n "$pkg" ]; then
-                if ! echo "$installed_casks" | grep -qiw "$pkg"; then
-                    missing_casks="$missing_casks $pkg"
-                fi
-            fi
-        done < "$CONFIG_DIR/Brewfile"
-
-        if [ -z "$missing_formulae" ]; then
-            pass "All Brewfile formulae installed"
-        else
-            miss "Missing formulae:$missing_formulae"
-        fi
-
-        if [ -z "$missing_casks" ]; then
-            pass "All Brewfile casks installed"
-        else
-            miss "Missing casks:$missing_casks"
-        fi
+    if bash "$CONFIG_DIR/install/apps.sh" --check; then
+        pass "Brewfile dependencies satisfied"
     else
-        miss "Brewfile not found at $CONFIG_DIR/Brewfile"
+        miss "Missing Brewfile dependencies (see above)"
     fi
 else
     miss "Homebrew not installed"
@@ -109,9 +70,7 @@ if command -v mise >/dev/null 2>&1; then
     }
 
     check_mise_runtime "node" "22"
-    check_mise_runtime "python" "3.12.4"
-    check_mise_runtime "ruby" "3.3.0"
-    check_mise_runtime "go" "latest"
+    check_mise_runtime "python" "3.12"
     check_mise_runtime "rust" "latest"
 else
     miss "mise not installed"
@@ -133,7 +92,7 @@ else
     miss "Amp CLI not installed (curl -fsSL https://ampcode.com/install.sh | bash)"
 fi
 
-if command -v kiro >/dev/null 2>&1; then
+if command -v kiro-cli >/dev/null 2>&1; then
     pass "Kiro CLI installed"
 else
     miss "Kiro CLI not installed (curl -fsSL https://cli.kiro.dev/install | bash)"
@@ -282,6 +241,7 @@ section "Symlinks"
 
 for file in "$CONFIG_DIR"/.*; do
     bname=$(basename "$file")
+    case "$bname" in .gitignore|.gitattributes|.gitmodules|.env*) continue ;; esac
     # Skip dirs, .DS_Store, .git
     [ "$bname" = ".DS_Store" ] && continue
     [ "$bname" = "." ] && continue
@@ -334,8 +294,7 @@ if command -v brew >/dev/null 2>&1; then
         fi
     }
 
-    check_service "mysql"
-    check_service "mailhog"
+    check_service "postgresql@15"
 else
     miss "Homebrew not available — cannot check services"
 fi

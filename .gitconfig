@@ -19,5 +19,3 @@
 [credential "https://gist.github.com"]
 	helper = 
 	helper = !/opt/homebrew/bin/gh auth git-credential
-[safe]
-	directory = /var/folders/6d/0x5fkt8d01gfmmjdzkxqzwnh0000gn/T/proactive-checkout-cold-clone-eeA6TF/src/AgentWorkforce/cloud

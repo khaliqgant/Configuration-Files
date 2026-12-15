@@ -1,2 +1,6 @@
 .DS_Store
 config/karabiner/automatic_backups
+.claude/
+.env
+.env.*
+.secrets.zsh

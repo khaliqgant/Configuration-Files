@@ -5,7 +5,7 @@ if [[ -x /opt/homebrew/bin/brew ]]; then
 elif [[ -x /usr/local/bin/brew ]]; then
   eval "$(/usr/local/bin/brew shellenv)"
 fi
-eval "$(mise activate zsh)"
+if (( $+commands[mise] )); then eval "$(mise activate zsh)"; fi
 
 export PATH=/usr/local/sbin:$PATH
 export PATH=/Users/Shared/DBngin/postgresql/15.1/bin:$PATH

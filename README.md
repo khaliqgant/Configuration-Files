@@ -1,14 +1,16 @@
-My Configuration Files
---------
-- Create symlinks to these files for version controlled config files
-- For example
+# Mac configuration
+
+Follow the [Mac setup guide](install/README.md) to rebuild a machine, synchronize applications, restore screen sharing or audit an existing installation.
+
+```sh
+cd ~/Configuration-Files
+bash install/apps.sh --plan
+bash install/run.sh --dry-run
 ```
-ln -s ~/Configuration-Files/.vimrc.bundles.local ~/
-```
-- If doing a new set up quickly symlink everything by
-```
-ln -s .* ~/
-```
+
+The [Brewfile](Brewfile) tracks Homebrew, App Store and uv packages. Private host lists, passwords and credentials stay outside this repository.
+
+## Vim
 
 * I am also using spf13-vim-3 (http://vim.spf13.com/#install) for my vimrc settings which holds the majority of my settings. Any overrides or extra settings are located in the vimrc.local which overrides spf13 settings.
 * In addition I am using JSHint (https://github.com/Shutnik/jshint2.vim) as an additional bundle
@@ -23,20 +25,6 @@ ln -s .* ~/
         ```
     3. In my instance, I had brew unlink cmake and reinstall via brew
     4. Also to quiet the python quitting error, had to brew unlink python as wel
-* Using [Homebrew Bundle](https://github.com/Homebrew/homebrew-bundle) 
-to manage Homebrew dependencies with a Brewfile.
-* To install dependencies manually, navigate to this config repo and run:
-```bash
-brew bundle
-```
-
-Executables
----------
-* Any custom shell scripts in `bin/` should be made executable:
-```bash
-chmod +x bin/replace
-```
-* They are automatically symlinked to your home directory by `install/symlinks.sh`. To make them globally accessible, you can add `~/bin` to your PATH (already handled in `zshes/path.zsh`).
 
 Linting
 ---------

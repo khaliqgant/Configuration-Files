@@ -31,8 +31,8 @@ $dry defaults write NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool fa
 
 # Trackpad
 echo "  Trackpad settings"
-# Enable tap to click
-$dry defaults write com.apple.AppleMultitouchTrackpad Clicking -bool true
+# Disable tap to click
+$dry defaults write com.apple.AppleMultitouchTrackpad Clicking -bool false
 # Enable three-finger drag
 $dry defaults write com.apple.AppleMultitouchTrackpad TrackpadThreeFingerDrag -bool true
 
@@ -44,8 +44,8 @@ $dry defaults write NSGlobalDomain AppleShowAllExtensions -bool true
 $dry defaults write com.apple.finder ShowPathbar -bool true
 # Show status bar
 $dry defaults write com.apple.finder ShowStatusBar -bool true
-# Default to list view
-$dry defaults write com.apple.finder FXPreferredViewStyle -string "Nlsv"
+# Default to column view
+$dry defaults write com.apple.finder FXPreferredViewStyle -string "clmv"
 # Show hidden files
 $dry defaults write com.apple.finder AppleShowAllFiles -bool true
 # Disable warning when changing file extension
@@ -64,15 +64,15 @@ $dry defaults write com.apple.screencapture disable-shadow -bool true
 
 # Safari
 echo "  Safari settings"
-# Enable Safari develop menu and web inspector
+# Safari developer preferences
 # (These may fail silently on newer macOS due to sandboxing — that's OK)
-$dry defaults write com.apple.Safari IncludeDevelopMenu -bool true 2>/dev/null || true
+$dry defaults write com.apple.Safari IncludeDevelopMenu -bool false 2>/dev/null || true
 $dry defaults write com.apple.Safari WebKitDeveloperExtrasEnabledPreferenceKey -bool true 2>/dev/null || true
 
 # Activity Monitor
 echo "  Activity Monitor settings"
-# Show all processes
-$dry defaults write com.apple.ActivityMonitor ShowCategory -int 0
+# Restore the selected process category
+$dry defaults write com.apple.ActivityMonitor ShowCategory -int 100
 
 # Restart affected apps
 echo "  Restarting affected apps"

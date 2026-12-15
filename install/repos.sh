@@ -39,6 +39,7 @@ $dry ln -sf "$HOME/Projects/ai-hist/ai-hist" "$HOME/.local/bin/ai-hist"
 PLIST="$HOME/Library/LaunchAgents/com.ai-hist.sync.plist"
 if [ ! -f "$PLIST" ]; then
     $dry mkdir -p "$HOME/Library/LaunchAgents"
+    if [[ -n "$dry" ]]; then echo "Would write $PLIST"; exit 0; fi
     cat > "$PLIST" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

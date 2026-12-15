@@ -45,14 +45,6 @@ function perf {
   curl -o /dev/null  -s -w "%{time_connect} + %{time_starttransfer} = %{time_total}\n" "$1"
 }
 
-# conditionally load some google cloud stuff
-if [[ $HOSTNAME == "Khaliqs-MacBook-Pro.local" ]]; then
-    # The next line updates PATH for the Google Cloud SDK.
-    source '/Users/khaliq/Development/google-cloud-sdk/path.zsh.inc'
-    # The next line enables shell command completion for gcloud.
-    source '/Users/khaliq/Development/google-cloud-sdk/completion.zsh.inc'
-fi
-
 # load in local .bashrc.local if there
 bashrc() {
     local f=$(find . -maxdepth 2 -name .bashrc-local 2>/dev/null | head -1)

@@ -3,17 +3,19 @@ ZSH=$HOME/.oh-my-zsh
 
 ZSH_THEME="robbyrussell"
 
-# Get ride of annoying prompt to upgrade, just do it!
+# Update Oh My Zsh without an interactive prompt.
 DISABLE_UPDATE_PROMPT=true
 
 export NVM_AUTO_USE=true
 
+[[ -d "$HOME/.zsh/completions" ]] && fpath=("$HOME/.zsh/completions" $fpath)
 plugins=($(<~/Configuration-Files/zshes/plugins.txt))
 
-source $ZSH/oh-my-zsh.sh
+[[ -f "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
 
 # Customize to your needs...
-export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+typeset -U path PATH
+path=(/usr/local/bin $path)
 
 # set vim as editor
 export VISUAL=vim
@@ -52,9 +54,6 @@ source ~/Configuration-Files/zshes/path.zsh
 
 # load other functions
 source ~/Configuration-Files/zshes/functions/main.zsh
-#
-# load agent relay specific functions
-source ~/Configuration-Files/zshes/agent-relay.zsh
 
 # load in histdb
 source ~/Configuration-Files/zshes/histdb.zsh
@@ -70,7 +69,7 @@ export PATH="$PATH:$HOME/.rvm/bin"
 
 # >>> conda initialize >>>
 # !! Contents within this block are managed by 'conda init' !!
-__conda_setup="$('$HOME/miniforge3/bin/conda' 'shell.zsh' 'hook' 2> /dev/null)"
+__conda_setup="$("$HOME/miniforge3/bin/conda" 'shell.zsh' 'hook' 2> /dev/null)"
 if [ $? -eq 0 ]; then
     eval "$__conda_setup"
 else
@@ -100,11 +99,13 @@ case ":$PATH:" in
 esac
 # pnpm end
 
-# The next line updates PATH for the Google Cloud SDK.
-if [ -f '$HOME/Downloads/google-cloud-sdk/path.zsh.inc' ]; then . '$HOME/Downloads/google-cloud-sdk/path.zsh.inc'; fi
-
-# The next line enables shell command completion for gcloud.
-if [ -f '$HOME/Downloads/google-cloud-sdk/completion.zsh.inc' ]; then . '$HOME/Downloads/google-cloud-sdk/completion.zsh.inc'; fi
+if (( $+commands[brew] )); then
+  sdk="$(brew --prefix)/share/google-cloud-sdk"
+  for init in path.zsh.inc completion.zsh.inc; do
+    [[ -r "$sdk/$init" ]] && source "$sdk/$init"
+  done
+  unset sdk init
+fi
 
 # bun completions
 [ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
@@ -124,19 +125,34 @@ export PATH="$FLYCTL_INSTALL/bin:$PATH"
 # omnara
 export OMNARA_INSTALL="$HOME/.omnara"
 export PATH="$OMNARA_INSTALL/bin:$PATH"
-export PATH="$(npm config get prefix)/bin:$PATH"
+if (( $+commands[npm] )); then export PATH="$(npm config get prefix)/bin:$PATH"; fi
 
 [[ -f $HOME/.daytona.completion_script.zsh ]] && source $HOME/.daytona.completion_script.zsh
 
 [[ -f ~/.secrets.zsh ]] && source ~/.secrets.zsh
-eval "$(mise activate zsh)"
+path=("$HOME/superset/bin" $path)
 
-# opencode
-export PATH=/Users/khaliqgant/.opencode/bin:$PATH
+# Claude logins (separate via CLAUDE_CONFIG_DIR): claude-<name> = always that account, one per
+# ~/.claude-<name> folder (new ones: claude-account add <name>). Plain claude = the login picked
+# with claude-switch (none picked = ~/.claude, whatever it's logged into).
+for d in ~/.claude-*(N/); do
+  [[ -e $d/.claude.json ]] && alias "claude-${${d:t}#.claude-}=CLAUDE_CONFIG_DIR=$d claude"
+done
+# Codex logins the same way (CODEX_HOME): codex-<name> = ~/.codex-<name> (claude-account codex-add <name>)
+for d in ~/.codex-*(N/); do alias "codex-${${d:t}#.codex-}=CODEX_HOME=$d codex"; done
+unset d
+if (( $+commands[claude-account] )); then
+  alias claude-usage='claude-account usage'
+  alias codex-switch='claude-account codex-switch'
+  alias claude-switch='claude-account switch'
+fi
+claude() {
+  local pick=$(cat ~/.claude-current 2>/dev/null)
+  if [[ -z $CLAUDE_CONFIG_DIR && -n $pick ]]; then
+    CLAUDE_CONFIG_DIR=$HOME/.claude-$pick command claude "$@"
+  else
+    command claude "$@"
+  fi
+}
 
-# bun
-export BUN_INSTALL="$HOME/.bun"
-export PATH="$BUN_INSTALL/bin:$PATH"
-
-# Superset CLI
-export PATH="/Users/khaliqgant/superset/bin:$PATH"
+path=("$HOME/.local/bin" "$HOME/.composal/bin" "$HOME/.codeium/windsurf/bin" $path)

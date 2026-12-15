@@ -1,75 +1,53 @@
-# New Computer Setup Install Scripts
-Oh, new computer?? You fancy huh?
+# Rebuild a Mac
 
-## Fresh Install Steps
+Use a normal account with administrator access. Install the Xcode command line tools and sign in to the Mac App Store with the account that owns your apps. The App Store step only restores previous acquisitions. Review the Brewfile and install scripts before running them.
 
-### 1. Install Dropbox
-- Download and install [Dropbox](https://www.dropbox.com/install) manually
-- Sign in and wait for your Dropbox folder to sync (this has your SSH keys, npmrc, etc.)
-
-### 2. Run Dropbox setup script
-This copies over your SSH keys, npmrc, and installs oh-my-zsh:
-```bash
-bash ~/Dropbox/"Khaliq Gant"/KJG/Install/setup.sh
-```
-Note: If `~/Dropbox` doesn't exist yet, the install script (step 4) will create a symlink from `~/Dropbox` to your actual Dropbox folder. You can also create it manually:
-```bash
-ln -sf ~/path/to/your/Dropbox ~/Dropbox
-```
-
-### 3. Clone this repo
-```bash
-mkdir -p ~/Configuration-Files
-git clone git@github.com:khaliqgant/Configuration-Files.git ~/Configuration-Files
-```
-
-### 4. Run the install
-```bash
-cd ~/Configuration-Files
-bash install/run.sh
-```
-You'll be prompted for your sudo password once at the start. After that, everything runs automatically.
-
-### 5. Manual installs
-After the script finishes, install the apps listed in [Manual Installs](#manual-installs-not-available-via-homebrew) below.
-
-### 6. Restart
-Log out and back in (or restart) for all macOS defaults to take effect.
-
-## What gets installed
-* **Shell** - oh-my-zsh, zsh plugins (syntax highlighting, autosuggestions, completions), dotfile symlinks
-* **Vim** - spf13-vim, copilot.vim, undo directory
-* **Homebrew** - all formulae and cask apps from the unified Brewfile
-* **Languages** - Node, Python, Ruby, Go, Rust via [mise](https://mise.jdx.dev/)
-* **Packages** - global npm, pip, and gem packages
-* **macOS** - dock, keyboard, trackpad, Finder, screenshot preferences
-* **Services** - MySQL, Mailhog
-* **Config sync** - mackup restore for app settings
-
-## Re-running
-All scripts are idempotent. You can safely re-run `install/run.sh` to pick up any changes without duplicating work.
-
-## Dry run
-Preview what will be installed without making changes:
-```bash
+```sh
+xcode-select --install
+# After installation
+git clone https://github.com/khaliqgant/Configuration-Files.git ~/Configuration-Files
 cd ~/Configuration-Files
 bash install/run.sh --dry-run
+bash install/run.sh
 ```
+
+The full run installs applications, fonts, Terminal settings, macOS preferences, shell plugins, Vim and developer tools. It also clones the repositories in install/data/repos.txt and sets up launch agents. Configure GitHub access before the repositories step. Settings that rely on Dropbox need the desktop app signed in and synced. The installer can link ~/Dropbox to an existing ~/Ingliq Dropbox. It skips Mackup if there is no Dropbox/Mackup directory.
+
+The dotfile installer backs up conflicting files in ~/.local/state/configuration-files/. Review those backups before discarding them, particularly local Git and mise settings. The global mise link uses mise.toml. The separate mise-global.toml is an alternative profile. Only PostgreSQL 15 is requested as a Homebrew service. MySQL is installed without starting it. Obsolete pidof and MailHog packages are excluded. Review the individual third-party packages marked trusted in the Brewfile before installing.
+
+## Updating an existing Mac
+
+Run these from the repository root. The app installer accepts a fresh or existing Homebrew installation.
+
+```sh
+bash install/apps.sh --plan        # managed, external or missing casks
+bash install/apps.sh --casks-only  # desktop apps and CLI casks
+bash install/apps.sh               # also formulae, App Store apps and uv tools
+bash install/apps.sh --check       # check dependencies without upgrading
+bash install/check.sh              # broader configuration audit
+```
+
+The Brewfile is the package inventory. Keep each app's exact bundle name after the cask as a comment. The installer recognizes existing bundles under /Applications and leaves those installations with their current updater. To switch an external app to Homebrew, back up its data and use the vendor's uninstall procedure before rerunning the installer. Homebrew packages are restored at available versions. The installer skips routine upgrades and never runs bundle cleanup.
+
+Review changes with `brew bundle dump --file=- --no-vscode --no-go --no-cargo --no-npm`. A dump omits externally installed apps. Keep the app comments and review renamed casks before editing the Brewfile. Homebrew currently maps Cursor to grok-build-app and Windsurf to devin-desktop. WhatsApp comes from the App Store. Disabled casks such as BlueBubbles, Boost Note and Lepton need separate review. App data, licenses, device permissions, company-managed software and local development builds need separate backup or enrollment.
+
+If an installer requests admin authorization, run the app command in Terminal on that Mac. Use `bash install/run.sh --from=fonts` to resume the full setup after installing apps. Other step names are in install/run.sh.
+
+## Screen sharing
+
+Sign in to Tailscale and enable the 1Password desktop app's CLI integration. If several accounts are available, set OP_ACCOUNT to the account ID shown by `op account list` that contains your Private vault.
+
+```sh
+bash install/screen-share.sh --restore
+screen-share --list
+screen-share HOST --check
+screen-share HOST
+```
+
+Replace HOST with an alias. Plain `bash install/screen-share.sh` installs only the command. The restore reads the private “Screen Sharing - SSH inventory” document and the password items it references, then writes user-only files under ~/.config/screen-share. It creates an SSH config if one is missing. With an existing SSH config, check for conflicting aliases before adding the suggested Include line. SSH host keys and client identities must be verified and provisioned for each new machine separately.
+
+Mac targets open directly in Screen Sharing. For a tunneled target, --check verifies its VNC greeting, --password displays its password in a terminal and --disconnect closes the tunnel. These targets require SSH access and a running loopback VNC service. The local password files are plaintext with owner-only permissions. Never commit them. The SSH inventory uses ordinary Host, HostName and User lines and optional comments of the form `# tunnel LOCAL_PORT PASSWORD_FILENAME VAULT_ITEM_TITLE`. Use unique ports and filenames.
 
 ## Tests
-```bash
-cd ~/Configuration-Files/install
-bash tests/run-all.sh       # run everything
-bash tests/validate-data.sh # lint data files and Brewfile
-bash tests/main.sh          # full dry-run integration test
-```
 
-## Manual Installs (not available via Homebrew)
-These apps need to be installed manually after setup:
-* [BetterSnapTool](https://apps.apple.com/app/bettersnaptool/id417375580) - Mac App Store
-* [iBar](https://apps.apple.com/app/ibar-menubar-icon-control-tool/id6443843900) - Mac App Store
-* [Next Meeting](https://apps.apple.com/app/next-meeting/id1017470484) - Mac App Store
-* [XDeck](https://xdeck.app) - Direct download
-* [Codex Mac App](https://developers.openai.com/codex/app/) - Direct download
-* [Conductor](https://conductor.build) - Direct download
-* [Superset](https://superset.sh/) - Direct download
+Run `bash install/tests/run-all.sh` for data validation, installer dry runs and screen sharing tests. The tests use simulated targets and do not need the vault.

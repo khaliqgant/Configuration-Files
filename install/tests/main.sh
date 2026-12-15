@@ -34,17 +34,14 @@ check_output "defaults write NSGlobalDomain KeyRepeat"
 check_output "defaults write com.apple.finder"
 
 # Symlinks
-check_output "ln -sf"
+check_output "ln -s"
 
 # Homebrew
 check_output "brew bundle"
 
 # mise
-check_output "mise use --global node"
-check_output "mise use --global python"
-check_output "mise use --global ruby"
-check_output "mise use --global rust"
-check_output "mise use --global go"
+check_output "mise install"
+check_output "screen-share"
 
 # npm
 check_output "npm install -g"
@@ -55,8 +52,7 @@ check_output "pip install"
 # gems
 check_output "gem install"
 
-# mysql
-check_output "brew services start mysql"
+check_output "brew bundle install --no-upgrade"
 
 # mackup
 check_output "mackup restore"

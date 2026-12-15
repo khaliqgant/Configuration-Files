@@ -82,12 +82,10 @@ if [ -f "$BREWFILE" ]; then
 
     # Check Brewfile syntax with brew bundle
     if command -v brew &>/dev/null; then
-        if brew bundle check --file="$BREWFILE" --no-upgrade 2>/dev/null; then
+        if brew bundle list --file="$BREWFILE" --all >/dev/null; then
             pass "Brewfile syntax is valid"
         else
-            # brew bundle check fails if packages aren't installed, that's ok
-            # just check it doesn't error on parsing
-            pass "Brewfile parsed (some packages may not be installed yet)"
+            fail "Brewfile could not be parsed"
         fi
     else
         echo "  SKIP: brew not installed, cannot validate Brewfile syntax"
@@ -101,7 +99,7 @@ echo "=== Validating script references ==="
 
 # Check that every script called in run.sh exists
 run_sh="$INSTALL_DIR/run.sh"
-scripts_called=$(grep "^bash " "$run_sh" | awk '{print $2}')
+scripts_called=$(grep -E "^[[:space:]]*bash " "$run_sh" | awk '{sub(/^install\//,"",$2); print $2}')
 for script in $scripts_called; do
     if [ -f "$INSTALL_DIR/$script" ]; then
         pass "$script exists"
