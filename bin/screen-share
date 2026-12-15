@@ -39,7 +39,7 @@ case "${2:-}" in
   *) usage ;;
 esac
 if ! ssh "${ssh_args[@]}" -O check "$host" >/dev/null 2>&1; then
-  ssh "${ssh_args[@]}" -M -o ControlPersist=120 -o ExitOnForwardFailure=yes \
+  ssh -n "${ssh_args[@]}" -M -o ControlPersist=120 -o ExitOnForwardFailure=yes \
     -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
     -L "127.0.0.1:$port:127.0.0.1:5900" "$host" 'echo connected' >/dev/null
 fi
