@@ -320,6 +320,16 @@ else
     miss "GitHub CLI not authenticated (bash install/worker-tokens.sh)"
 fi
 
+# Opt-in runners (install/worker-runner.sh): only checked when slots are configured.
+if ls "$HOME"/.config/fleet-runner/*.env >/dev/null 2>&1; then
+    if runner_status=$(bash "$CONFIG_DIR/install/worker-runner.sh" status --check 2>&1); then
+        pass "Self-hosted runner slots healthy"
+    else
+        miss "Self-hosted runner slots need attention (bash install/worker-runner.sh status)"
+    fi
+    echo "$runner_status" | sed 's/^/        /'
+fi
+
 if launchctl list 2>/dev/null | grep -q com.khaliqgant.aw-disk-cleanup; then
     pass "aw-disk-cleanup LaunchAgent loaded"
 else

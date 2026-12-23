@@ -14,15 +14,23 @@ source install/lib/profile.sh
 dry=""
 from=""
 profile_arg=""
+runner=0
+force_runner=""
 for arg in "$@"; do
     case "$arg" in
         --dry-run) dry="echo" ;;
+        --runner) runner=1 ;;
+        --force-runner) runner=1; force_runner="--force-runner" ;;
         --from=*)  from="${arg#--from=}" ;;
         --profile=*) profile_arg="${arg#--profile=}"; [[ -n "$profile_arg" ]] || { echo "Empty --profile" >&2; exit 2; } ;;
         *) echo "Unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
 profile=$(resolve_profile "$profile_arg") || exit 2
+if [[ $runner -eq 1 && "$profile" != worker ]]; then
+    echo "--runner is only for --profile=worker" >&2
+    exit 2
+fi
 
 # export dry and the profile for the other scripts
 export dry=$dry
@@ -35,6 +43,8 @@ export MACHINE_PROFILE=$profile
 # Aside and the disk cleanup LaunchAgent.
 if [[ "$profile" == worker ]]; then
     steps=(apps worker-defaults worker-tokens shell vim mise repos npms pip gem cli-tools disk-cleanup agent-relay aside)
+    # Opt-in: self-hosted GitHub Actions runners in disposable Tart guests.
+    [[ $runner -eq 0 ]] || steps+=(runner)
 else
     steps=(apps fonts terminal macos-defaults mackup shell vim mise repos npms pip gem cli-tools app-setup)
 fi
@@ -204,6 +214,11 @@ fi
 if should_run aside; then
     echo "setting up Aside"
     bash aside-setup.sh
+fi
+
+if should_run runner; then
+    echo "installing opt-in self-hosted runner tooling (Tart guests)"
+    bash worker-runner.sh install $force_runner
 fi
 
 if [[ "$profile" == worker ]]; then

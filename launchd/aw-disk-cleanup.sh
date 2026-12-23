@@ -129,6 +129,15 @@ if [ -d "$PROJECTS" ]; then
   log "worktrees removed=$removed  skipped(dirty)=$skipped"
 fi
 
+# 4) Self-hosted runner storage (worker --runner Macs only). fleet-runner-job --cleanup
+#    acts only on $WORKER_EXTERNAL_VOLUME/fleet-runner when that external drive is
+#    mounted: it deletes leftover job guests and staging when no job holds the lock,
+#    prunes Tart caches older than FLEET_CACHE_DAYS (14) and keeps guest images.
+if [ -x "$HOME/.local/bin/fleet-runner-job" ]; then
+  run_limited 600 "runner cache cleanup" "$HOME/.local/bin/fleet-runner-job" --cleanup \
+    && log "runner/VM caches cleaned" || log "runner cache cleanup failed/timed out (skipped)"
+fi
+
 after=$(free_kib)
 delta=$(( after - before ))
 log "free after:  $(human_gib "$after")  (reclaimed $(human_gib "$delta"))"

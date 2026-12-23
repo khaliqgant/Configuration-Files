@@ -37,6 +37,10 @@ skipped ~8 cleanups, leaving no error in the log — only a start line with no m
 done line. **To spot it: `grep -c 'start' log` vs `grep -c 'done' log` should match.**
 The worktree phase also has a 40-minute overall deadline and logs when it stops early.
 
+5. On worker Macs set up with `--runner`: `fleet-runner-job --cleanup` deletes leftover Tart job
+   guests and staging when no job is running, and prunes Tart caches older than 14 days. It only
+   acts on `$WORKER_EXTERNAL_VOLUME/fleet-runner`, never on the internal disk.
+
 It deliberately does **not** delete `~/.agentworkforce/burn`, force-remove worktrees, or
 dedup session clones — those need a human.
 

@@ -51,7 +51,7 @@ Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without 
 | `agent-relay` | `agent-relay.sh`: Agent Relay Desktop from the checksum-verified release, the `agent-relay` CLI, the setting-up-agent-relay-desktop skill for Claude Code and Codex, and the device sign-in link |
 | `aside` | `aside-setup.sh`: Aside CLI, `aside skills install`, the hosted Agent Relay MCP server (`https://agentrelay.com/cloud/api/v1/mcp/shared-sessions`, auth auto) and the sign-in checklist |
 
-Fonts, Terminal settings, desktop macOS preferences, Mackup and app setup are skipped.
+Fonts, Terminal settings, desktop macOS preferences, Mackup and app setup are skipped. Add `--runner` to also install the opt-in self-hosted runner tooling (step `runner`; see [Optional: self-hosted GitHub Actions runners](#optional-self-hosted-github-actions-runners)).
 
 ### Relay-assisted finish
 
@@ -95,6 +95,52 @@ WORKER_KEEP="Xcode, OpenClaw, Miya, codexgate"
 ```
 
 Alternatively, put one pattern per line in `~/.config/worker-keep.txt` (the host allowlist). Built-in defaults always keep Xcode, Agent Relay, Aside, Tailscale, 1Password, Docker, OpenClaw, Miya, codexgate, Codex, Homebrew services and this repository's own LaunchAgents.
+
+### Optional: self-hosted GitHub Actions runners
+
+A worker can also act as a self-hosted runner. This is off by default. Turn it on with `--runner`:
+
+```sh
+# ~/.config/machine-profile.env
+WORKER_EXTERNAL_VOLUME=/Volumes/T7     # required: every image, clone, work dir and cache goes here
+bash install/run.sh --profile=worker --runner
+```
+
+Every job runs in a fresh, disposable [Tart](https://tart.run) guest, never directly on the Mac. `bin/fleet-runner-job` handles one job per run:
+
+1. Clones the slot's guest image.
+2. Boots the guest with egress isolation, using Softnet to block the host, private ranges and the tailnet.
+3. Asks GitHub for a single-use just-in-time runner configuration for one repository.
+4. Runs that one job in the guest.
+5. Stops and deletes the guest on every exit path.
+
+The LaunchAgent `com.khaliqgant.fleet-runner.<slot>` restarts it after each job, so the next job gets a new guest.
+
+**Host deny list.** Runners skip hosts in `WORKER_RUNNER_DENY_HOSTS` (default `finn-mini`, while iOS work runs there). Override this with `--force-runner` or `WORKER_RUNNER_FORCE=1` in `~/.config/machine-profile.env`.
+
+**Storage.** Tart images and clones (`TART_HOME`), staging, tmp and caches live under `$WORKER_EXTERNAL_VOLUME/fleet-runner`. The installer and every job refuse a path on the internal disk and do nothing while the drive is unmounted. `launchd/aw-disk-cleanup.sh` runs `fleet-runner-job --cleanup`. That deletes leftover job guests and staging when no job is running, and prunes Tart caches older than 14 days. Guest images are kept.
+
+**Credentials.** The GitHub credential is a fine-grained token limited to one repository with Administration read/write, so it can create runners. It lives in 1Password; the default reference is `op://Worker Nodes/Fleet Runner GitHub/credential`, and `--op-ref` sets a different item per repository. Each job reads it with `op`, using a service-account token kept in the login Keychain (`set-op-token`). The credential stays in memory and is passed to curl on stdin. The just-in-time config reaches the guest only on stdin. Neither is ever written to disk, logged or put on a command line.
+
+```sh
+bash install/worker-runner.sh set-op-token                       # once; Keychain prompts without echo
+bash install/worker-runner.sh add-slot sf-mini-relay --repo AgentWorkforce/relay-app            # macOS guest
+bash install/worker-runner.sh add-slot dogpatch-mini-cloud --repo AgentWorkforce/cloud --os linux # Linux guest
+bash install/worker-runner.sh prepare sf-mini-relay              # pull the guest image to the external drive
+bash install/worker-runner.sh enable sf-mini-relay               # owner step: starts registering runners
+bash install/worker-runner.sh status                             # also part of check.sh --profile=worker
+bash install/worker-runner.sh disable sf-mini-relay              # stop; keeps the slot config
+bash install/worker-runner.sh uninstall sf-mini-relay            # stop and remove the slot
+```
+
+Runners register per repository with the labels `self-hosted,macOS,ARM64,<slot>`, or `self-hosted,Linux,ARM64,<slot>` for a Linux guest. Name slots `<host>-<repo>`. Before enabling a slot, install Softnet as a root-owned setuid helper (the installer prints the two `sudo install` commands). A guest will not boot without it unless the slot config sets `ALLOW_SHARED_NETWORK=1`. Retire any infra fleet LaunchDaemon (`com.agentworkforce.fleet-runner.*`) on the same Mac before enabling a slot; `enable` refuses while one exists unless `--force-runner` is passed.
+
+**Security boundaries:**
+
+- **Secret-free CI only.** Route only test jobs that need no secrets to these runners. Releases, deploys, signing, notarization, TestFlight uploads, and any job using production secrets stay on GitHub-hosted runners.
+- **Never untrusted forks.** Every job that can select a local runner must fall back to a hosted runner for fork pull requests. For example: `runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'macos-15' || vars.CI_MACOS_RUNNER || 'macos-15' }}`. Keep `persist-credentials: false` on checkout.
+- **No production credentials on the Mac.** The only credential is the per-repository runner-registration token in 1Password. Guests get nothing else, and they cannot reach the host, the LAN or the tailnet.
+- **Owner steps.** `enable` (registering a live runner) and every change to a repository's `CI_*_RUNNER` variables are explicit owner steps. Nothing in this repository changes those variables.
 
 ## Updating an existing Mac
 

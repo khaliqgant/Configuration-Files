@@ -1,0 +1,297 @@
+#!/bin/bash
+# fleet-runner-job: run ONE GitHub Actions job in a fresh, disposable Tart guest, then exit.
+# Installed to ~/.local/bin by install/worker-runner.sh and started by the LaunchAgent
+# com.khaliqgant.fleet-runner.<slot> (KeepAlive), so every job gets a new guest.
+#
+#   fleet-runner-job SLOT            one ephemeral job on SLOT (~/.config/fleet-runner/SLOT.env)
+#   fleet-runner-job --check SLOT    preflight only: config, external storage, isolation
+#   fleet-runner-job --cleanup       delete leftover job guests, staging and old caches
+#
+# Never bare-metal: the runner only ever runs inside the guest clone, which is stopped
+# and deleted on every exit path. All Tart images, clones, caches, staging and tmp live
+# under $WORKER_EXTERNAL_VOLUME/fleet-runner; the internal disk is refused.
+# The GitHub credential is read with `op` at mint time, kept only in this process's
+# memory and sent to curl on stdin. The single-use JIT runner config reaches the guest
+# only on stdin; neither is ever written to disk, logged or put on a command line.
+set -euo pipefail
+umask 077
+
+RUNNER_VERSION=2.339.0
+RUNNER_SHA_OSX=${FLEET_RUNNER_SHA_OSX:-663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0}
+RUNNER_SHA_LINUX=${FLEET_RUNNER_SHA_LINUX:-e129f0ffb318df105d5bfe077981e1e064fda500be5e9f115574f490d0e21429}
+# Guest egress: block the host, inbound, private ranges and the tailnet.
+SOFTNET_BLOCK="out @host,in 0.0.0.0/0,out 10.0.0.0/8,out 172.16.0.0/12,out 192.168.0.0/16,out 169.254.0.0/16,out 100.64.0.0/10"
+GITHUB_API=${FLEET_GITHUB_API:-https://api.github.com}
+profile_env=${MACHINE_PROFILE_ENV:-$HOME/.config/machine-profile.env}
+config_dir=${FLEET_RUNNER_CONFIG_DIR:-$HOME/.config/fleet-runner}
+softnet=${FLEET_RUNNER_SOFTNET:-/Library/PrivilegedHelperTools/fleet-runner/softnet}
+
+log() { printf '%s fleet-runner %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
+die() { log "ERROR $*"; exit 1; }
+
+# env_value FILE KEY -> last KEY=value in FILE, unquoted; the file is never sourced.
+env_value() {
+  [[ -r "$1" ]] || return 0
+  sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$2=//p" "$1" |
+    tail -1 | sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
+}
+
+device_of() { df -P "$1" 2>/dev/null | awk 'NR==2{print $1}'; }
+
+# storage_ok: the external volume is mounted, is not the internal disk, and ROOT and
+# TART_HOME physically live on it (no symlink back to the internal disk).
+storage_ok() {
+  [[ -n "$volume" ]] || { log "WORKER_EXTERNAL_VOLUME is not set in $profile_env"; return 1; }
+  [[ -d "$volume" ]] || { log "$volume is not mounted"; return 1; }
+  local dev
+  dev=$(device_of "$volume")
+  [[ -n "$dev" ]] || { log "cannot read the device of $volume"; return 1; }
+  if [[ "$dev" == "$(device_of /)" || "$dev" == "$(device_of /System/Volumes/Data)" ]]; then
+    log "$volume is on the internal disk; runner data must stay on the external drive"; return 1
+  fi
+  [[ -d "$root" && ! -L "$root" ]] || { log "$root missing; run bash install/worker-runner.sh install"; return 1; }
+  local real_volume real_root
+  real_volume=$(cd -P "$volume" && pwd -P)
+  real_root=$(cd -P "$root" && pwd -P)
+  [[ "$real_root" == "$real_volume"/* ]] || { log "$root resolves outside $volume"; return 1; }
+  for d in "$root/tart-home" "$root/tmp"; do
+    [[ -d "$d" && ! -L "$d" && "$(device_of "$d")" == "$dev" ]] || { log "$d is not on $volume"; return 1; }
+  done
+}
+
+free_gb() { df -Pk "$1" | awk 'NR==2{print int($4/1048576)}'; }
+
+load_slot() {
+  slot=$1
+  [[ "$slot" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "invalid slot name '$slot'"
+  slot_env=$config_dir/$slot.env
+  [[ -r "$slot_env" ]] || die "no slot config $slot_env (bash install/worker-runner.sh add-slot)"
+  repo=$(env_value "$slot_env" REPO)
+  guest_os=$(env_value "$slot_env" GUEST_OS)
+  image=$(env_value "$slot_env" IMAGE)
+  cpu=$(env_value "$slot_env" CPU); cpu=${cpu:-4}
+  memory=$(env_value "$slot_env" MEMORY_MB); memory=${memory:-8192}
+  op_ref=$(env_value "$slot_env" OP_REF)
+  shared_network=$(env_value "$slot_env" ALLOW_SHARED_NETWORK)
+  max_minutes=$(env_value "$slot_env" JOB_MAX_MINUTES); max_minutes=${max_minutes:-360}
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "$slot_env: REPO must be OWNER/NAME"
+  [[ "$cpu" =~ ^[0-9]+$ && "$memory" =~ ^[0-9]+$ && "$max_minutes" =~ ^[0-9]+$ ]] || die "$slot_env: CPU, MEMORY_MB and JOB_MAX_MINUTES must be integers"
+  [[ -n "$image" ]] || die "$slot_env: IMAGE is required"
+  [[ "$op_ref" == op://* ]] || die "$slot_env: OP_REF must be an op:// reference"
+  case "$guest_os" in
+    macos) os_label=macOS; runner_os=osx; runner_sha=$RUNNER_SHA_OSX ;;
+    linux) os_label=Linux; runner_os=linux; runner_sha=$RUNNER_SHA_LINUX ;;
+    *) die "$slot_env: GUEST_OS must be macos or linux" ;;
+  esac
+  labels="self-hosted,$os_label,ARM64,$slot"
+  vm=fleet-$slot-job
+  slot_dir=$root/slots/$slot
+  input=$slot_dir/input
+  tarball=$root/runner/actions-runner-$runner_os-arm64-$RUNNER_VERSION.tar.gz
+}
+
+# softnet_env: Tart's Softnet must be a root-owned setuid helper the job cannot replace.
+softnet_ok() {
+  [[ -f "$softnet" && ! -L "$softnet" && -x "$softnet" ]] || return 1
+  [[ "$(stat -f %u "$softnet" 2>/dev/null || stat -c %u "$softnet")" == 0 ]] || return 1
+  [[ -u "$softnet" ]] || return 1
+  [[ "$(stat -f %u "$(dirname "$softnet")" 2>/dev/null || stat -c %u "$(dirname "$softnet")")" == 0 ]]
+}
+
+tart_cmd() { "$tart" "$@"; }
+vm_exists() { [[ -d "$TART_HOME/vms/$1" ]]; }
+
+lock_acquire() {
+  local lock=$root/job.lock.d
+  if mkdir "$lock" 2>/dev/null; then echo $$ > "$lock/pid"; return 0; fi
+  local pid
+  pid=$(cat "$lock/pid" 2>/dev/null || true)
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then return 1; fi
+  rm -rf "$lock"
+  mkdir "$lock" && echo $$ > "$lock/pid"
+}
+lock_release() { [[ "$(cat "$root/job.lock.d/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$root/job.lock.d" || true; }
+lock_busy() {
+  local pid
+  pid=$(cat "$root/job.lock.d/pid" 2>/dev/null || true)
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
+delete_vm() {
+  if vm_exists "$1"; then
+    tart_cmd stop --timeout 5 "$1" >/dev/null 2>&1 || true
+    tart_cmd delete "$1" >/dev/null 2>&1 || true
+  fi
+  ! vm_exists "$1" || { log "could not delete guest $1"; return 1; }
+}
+
+state() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" > "$root/state/$slot.state"; }
+
+volume=${WORKER_EXTERNAL_VOLUME:-$(env_value "$profile_env" WORKER_EXTERNAL_VOLUME)}
+volume=${volume%/}
+root=$volume/fleet-runner
+export TART_HOME=$root/tart-home TMPDIR=$root/tmp TART_NO_AUTO_PRUNE=1
+export PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/opt/homebrew/bin:/usr/local/bin"
+tart=${FLEET_TART:-$(command -v tart || true)}
+
+cleanup_all() {
+  storage_ok || { log "cleanup skipped: external storage unavailable"; return 0; }
+  [[ -n "$tart" ]] || { log "cleanup skipped: tart not installed"; return 0; }
+  if lock_busy; then
+    log "a job is running; leaving guests and staging alone"
+  else
+    local d name
+    for d in "$TART_HOME"/vms/fleet-*-job; do
+      [[ -d "$d" ]] || continue
+      name=$(basename "$d")
+      delete_vm "$name" && log "deleted leftover guest $name"
+    done
+    rm -rf "$root"/slots/*/input
+    find "$root/tmp" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+  fi
+  local days=${FLEET_CACHE_DAYS:-14}
+  tart_cmd prune --entries=caches --older-than="$days" >/dev/null 2>&1 && log "pruned Tart caches older than $days days" || log "tart prune failed (skipped)"
+  find "$root/state" -name '*.log' -mtime +"$days" -delete 2>/dev/null || true
+  log "runner storage free: $(free_gb "$root") GiB on $volume"
+}
+
+boot_pid=''
+jit=''
+github_credential=''
+runner_id=''
+finish() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  jit=''
+  if [[ -n "$runner_id" && $rc -ne 0 && -n "$github_credential" ]]; then
+    # A minted runner that never ran: remove the registration (best effort).
+    printf 'header = "Authorization: Bearer %s"\n' "$github_credential" |
+      curl -fsS --config - -X DELETE -H 'Accept: application/vnd.github+json' \
+        "$GITHUB_API/repos/$repo/actions/runners/$runner_id" >/dev/null 2>&1 || true
+  fi
+  github_credential=''
+  delete_vm "$vm" || rc=1
+  [[ -z "$boot_pid" ]] || { kill "$boot_pid" 2>/dev/null || true; wait "$boot_pid" 2>/dev/null || true; }
+  rm -rf "$input"
+  if [[ $rc -eq 0 ]]; then state "idle last job ok"; else state "idle last job failed ($rc)"; fi
+  lock_release
+  log "guest $vm deleted; exit $rc"
+  # Keep a failing slot from hot-looping under launchd KeepAlive.
+  [[ $rc -eq 0 ]] || sleep "${FLEET_FAILURE_BACKOFF:-60}"
+  exit $rc
+}
+
+guest() { tart_cmd exec -i "$vm" /bin/bash -ec "$1" </dev/null; }
+
+mint() {
+  local op_token response
+  op_token=${OP_SERVICE_ACCOUNT_TOKEN:-}
+  if [[ -z "$op_token" ]]; then
+    op_token=$(security find-generic-password -s fleet-runner-op -a "$USER" -w 2>/dev/null) ||
+      die "no 1Password service-account token (bash install/worker-runner.sh set-op-token)"
+  fi
+  github_credential=$(OP_SERVICE_ACCOUNT_TOKEN=$op_token op read "$op_ref") || die "op read failed for the slot's OP_REF"
+  op_token=''
+  [[ -n "$github_credential" ]] || die "empty GitHub credential from 1Password"
+  local name body
+  name=$slot-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+  body=$(jq -nc --arg name "$name" --arg labels "$labels" \
+    '{name: $name, runner_group_id: 1, labels: ($labels | split(",")), work_folder: "_work"}')
+  response=$(printf 'header = "Authorization: Bearer %s"\n' "$github_credential" |
+    curl -fsS --config - -X POST -H 'Accept: application/vnd.github+json' \
+      -H 'X-GitHub-Api-Version: 2022-11-28' --data "$body" \
+      "$GITHUB_API/repos/$repo/actions/runners/generate-jitconfig") || die "GitHub refused the JIT runner request for $repo"
+  runner_id=$(jq -r '.runner.id // empty' <<< "$response")
+  jit=$(jq -r '.encoded_jit_config // empty' <<< "$response")
+  response=''
+  [[ "$jit" =~ ^[A-Za-z0-9+/=]+$ ]] || die "unexpected JIT response"
+  log "registered ephemeral runner $name ($labels) on $repo"
+}
+
+boot() {
+  [[ -f "$tarball" ]] || die "missing $tarball (bash install/worker-runner.sh install)"
+  [[ "$(shasum -a 256 "$tarball" | awk '{print $1}')" == "$runner_sha" ]] || die "runner tarball digest mismatch"
+  local net=()
+  if softnet_ok; then
+    net=(--net-softnet --net-softnet-block "$SOFTNET_BLOCK")
+    PATH="$(dirname "$softnet"):$PATH" # already exported; tart finds softnet here
+  elif [[ "$shared_network" == 1 ]]; then
+    log "WARNING guest egress isolation is off (ALLOW_SHARED_NETWORK=1)"
+  else
+    die "Softnet helper missing at $softnet; guests need egress isolation (see install/README.md)"
+  fi
+  mkdir -p "$slot_dir"
+  rm -rf "$input"
+  mkdir -m 700 "$input"
+  ln "$tarball" "$input/runner.tgz"
+  tart_cmd clone "$image" "$vm"
+  tart_cmd set "$vm" --cpu "$cpu" --memory "$memory"
+  tart_cmd run --no-graphics --no-clipboard --no-audio ${net[@]+"${net[@]}"} --dir "input:$input:ro" "$vm" \
+    </dev/null > "$slot_dir/boot.log" 2>&1 &
+  boot_pid=$!
+  local i
+  for i in $(seq 1 90); do
+    kill -0 "$boot_pid" 2>/dev/null || die "guest exited during boot (see $slot_dir/boot.log)"
+    if tart_cmd exec "$vm" /usr/bin/true </dev/null >/dev/null 2>&1; then break; fi
+    [[ $i -lt 90 ]] || die "guest boot timed out"
+    sleep 2
+  done
+  local share=/Volumes/My\ Shared\ Files/input
+  if [[ "$guest_os" == linux ]]; then
+    guest 'sudo mkdir -p /mnt/fleet; sudo mount -t virtiofs -o ro com.apple.virtio-fs.automount /mnt/fleet'
+    share=/mnt/fleet/input
+  fi
+  guest "cd \"\$HOME\"; test ! -e fleet-runner; mkdir fleet-runner; tar -xzf '$share/runner.tgz' -C fleet-runner"
+  if [[ "$guest_os" == linux ]]; then
+    # Stock Ubuntu images lack the runner's .NET dependencies; a prepared image skips this.
+    guest 'ldconfig -p | grep -q libicu || sudo "$HOME/fleet-runner/bin/installdependencies.sh" >/dev/null'
+  fi
+}
+
+run_job() {
+  state "busy $vm"
+  # The runner reads the JIT config from stdin into its own environment, which it
+  # strips before starting the job.
+  printf '%s\n' "$jit" | tart_cmd exec -i "$vm" /bin/bash -ec \
+    'cd "$HOME/fleet-runner"; IFS= read -r config; test -n "$config"; ACTIONS_RUNNER_INPUT_JITCONFIG="$config" exec ./run.sh </dev/null' \
+    > /dev/null 2>&1 &
+  local job_pid=$! waited=0 limit=$((max_minutes * 60))
+  jit=''
+  while kill -0 "$job_pid" 2>/dev/null; do
+    if [[ $waited -ge $limit ]]; then
+      log "job exceeded $max_minutes minutes; stopping the guest"
+      kill "$job_pid" 2>/dev/null || true
+      break
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  wait "$job_pid"
+}
+
+case "${1:-}" in
+  --cleanup) [[ $# -eq 1 ]] || die "usage: fleet-runner-job --cleanup"; cleanup_all; exit 0 ;;
+  --check)
+    [[ $# -eq 2 ]] || die "usage: fleet-runner-job --check SLOT"
+    load_slot "$2"
+    storage_ok || exit 1
+    [[ -n "$tart" ]] || die "tart not installed"
+    softnet_ok || [[ "$shared_network" == 1 ]] || die "Softnet helper missing at $softnet"
+    echo "slot $slot ok: $repo [$labels], storage $root ($(free_gb "$root") GiB free)"
+    exit 0 ;;
+  ''|-*) die "usage: fleet-runner-job SLOT | --check SLOT | --cleanup" ;;
+esac
+[[ $# -eq 1 ]] || die "usage: fleet-runner-job SLOT"
+load_slot "$1"
+mkdir -p "$root/state"
+storage_ok || { sleep "${FLEET_FAILURE_BACKOFF:-60}"; exit 1; }
+[[ -n "$tart" ]] || die "tart not installed"
+[[ "$(free_gb "$root")" -ge "${FLEET_MIN_FREE_GB:-100}" ]] || { log "external drive below ${FLEET_MIN_FREE_GB:-100} GiB free"; sleep "${FLEET_FAILURE_BACKOFF:-60}"; exit 1; }
+lock_acquire || { log "another job holds the host lock"; sleep 30; exit 0; }
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+delete_vm "$vm"
+boot
+mint
+run_job
+log "job finished on $slot"

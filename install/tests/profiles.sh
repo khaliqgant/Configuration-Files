@@ -75,6 +75,21 @@ has "$resumed" "aside skills install" "--from=aside"
 for script in apps.sh check.sh; do
     if bash "install/$script" --profile=laptop >/dev/null 2>&1; then fail "$script accepted --profile=laptop"; else pass "$script rejects --profile=laptop"; fi
 done
+lacks "$worker" "worker-runner" "worker without --runner"
+lacks "$worker" "cirruslabs/cli/tart" "worker without --runner"
+runner=$(FLEET_RUNNER_HOSTNAME=sf-mini bash install/run.sh --dry-run --profile=worker --runner 2>&1)
+has "$runner" "opt-in self-hosted runner tooling" "worker --runner"
+has "$runner" "brew install cirruslabs/cli/tart" "worker --runner"
+has "$runner" "No runner is registered until" "worker --runner"
+denied=$(FLEET_RUNNER_HOSTNAME=finn-mini bash install/run.sh --dry-run --profile=worker --runner 2>&1)
+has "$denied" "runner deny list" "worker --runner on finn-mini"
+lacks "$denied" "cirruslabs/cli/tart" "worker --runner on finn-mini"
+forced=$(FLEET_RUNNER_HOSTNAME=finn-mini bash install/run.sh --dry-run --profile=worker --force-runner 2>&1)
+has "$forced" "brew install cirruslabs/cli/tart" "worker --force-runner on finn-mini"
+for args in "--runner" "--profile=coordinator --runner" "--profile=worker --from=runner"; do
+    # shellcheck disable=SC2086
+    if bash install/run.sh --dry-run $args >/dev/null 2>&1; then fail "run.sh accepted $args"; else pass "run.sh rejects $args"; fi
+done
 apps=$(dry=echo bash install/apps.sh --profile=worker 2>&1)
 has "$apps" "Brewfile.base Brewfile.worker" "apps.sh --profile=worker"
 
