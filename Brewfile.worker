@@ -1,0 +1,8 @@
+# Worker profile: headless agent Mac minis. Installed after Brewfile.base.
+# Keep this minimal: no meeting, chat, media or menu-bar apps.
+# Agent Relay Desktop and its CLI are not casks; install/agent-relay.sh installs them
+# (checksum-verified release) during bash install/run.sh --profile=worker.
+
+# Desktop apps and standalone binaries. The installer respects existing app bundles.
+cask 'aside' # Aside.app
+cask 'tailscale-app' # Tailscale.app

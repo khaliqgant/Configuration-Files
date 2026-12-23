@@ -11,7 +11,6 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_DIR="$(dirname "$SCRIPT_DIR")"
 DATA_DIR="$INSTALL_DIR/data"
-BREWFILE="$INSTALL_DIR/../Brewfile"
 
 errors=0
 
@@ -60,38 +59,82 @@ for file in "$DATA_DIR"/*.txt; do
 done
 
 echo ""
-echo "--- Brewfile ---"
+echo "--- Brewfiles ---"
 
-# Check Brewfile for duplicates (by package name)
-if [ -f "$BREWFILE" ]; then
-    # Extract brew package names
-    brew_dupes=$(grep "^brew " "$BREWFILE" | sed "s/brew '\\([^']*\\)'.*/\\1/" | sort | uniq -d | grep . || true)
-    if [ -n "$brew_dupes" ]; then
-        fail "Brewfile has duplicate brew entries: $brew_dupes"
-    else
-        pass "Brewfile has no duplicate brew entries"
-    fi
+ROOT="$INSTALL_DIR/.."
+SPLIT="Brewfile.base Brewfile.worker Brewfile.coordinator"
+entries() { grep -hE "^(tap|brew|cask|mas|uv) " "$@" | sed -E "s/^([a-z]+) '([^']*)'.*/\\1 \\2/"; }
 
-    # Extract cask package names
-    cask_dupes=$(grep "^cask " "$BREWFILE" | sed "s/cask '\\([^']*\\)'.*/\\1/" | sort | uniq -d | grep . || true)
-    if [ -n "$cask_dupes" ]; then
-        fail "Brewfile has duplicate cask entries: $cask_dupes"
+for name in $SPLIT; do
+    if [ -f "$ROOT/$name" ]; then
+        dupes=$(entries "$ROOT/$name" | sort | uniq -d | tr '\n' ' ')
+        if [ -n "$dupes" ]; then fail "$name has duplicate entries: $dupes"; else pass "$name has no duplicate entries"; fi
+        if grep -n '[[:space:]]$' "$ROOT/$name" >/dev/null; then fail "$name has trailing whitespace"; else pass "$name has no trailing whitespace"; fi
     else
-        pass "Brewfile has no duplicate cask entries"
+        fail "$name not found"
     fi
+done
 
-    # Check Brewfile syntax with brew bundle
-    if command -v brew &>/dev/null; then
-        if brew bundle list --file="$BREWFILE" --all >/dev/null; then
-            pass "Brewfile syntax is valid"
-        else
-            fail "Brewfile could not be parsed"
-        fi
-    else
-        echo "  SKIP: brew not installed, cannot validate Brewfile syntax"
-    fi
+# An entry belongs to exactly one split file, so each profile installs it once.
+cross=$(cd "$ROOT" && entries $SPLIT | sort | uniq -d | tr '\n' ' ')
+if [ -n "$cross" ]; then fail "entries listed in more than one Brewfile: $cross"; else pass "no entry is listed in two Brewfiles"; fi
+
+# Taps live in the base file so both profiles can use them.
+if grep -q "^tap " "$ROOT/Brewfile.worker" "$ROOT/Brewfile.coordinator"; then
+    fail "taps must be declared in Brewfile.base"
 else
-    fail "Brewfile not found at $BREWFILE"
+    pass "taps are declared in Brewfile.base"
+fi
+
+for tool in gh mise 1password-cli claude-code codex tmux colima ripgrep jq; do
+    if entries "$ROOT/Brewfile.base" | grep -Eq " $tool\$"; then pass "base has $tool"; else fail "Brewfile.base is missing $tool"; fi
+done
+for app in aside tailscale-app; do
+    if entries "$ROOT/Brewfile.worker" | grep -qx "cask $app"; then pass "worker has $app"; else fail "Brewfile.worker is missing $app"; fi
+done
+
+# The worker profile must stay free of meeting, chat, media, browser and menu-bar apps.
+ui_apps="granola slack zoom microsoft-teams discord obs screen-studio spotify google-chrome firefox notion superhuman figma bartender rescuetime loom gather telegram vlc istat-menus alfred xbar mackup mas"
+worker_entries=$(cd "$ROOT" && entries Brewfile.base Brewfile.worker)
+leaked=""
+for app in $ui_apps; do
+    echo "$worker_entries" | grep -Eq " $app\$" && leaked="$leaked $app"
+done
+if [ -n "$leaked" ]; then fail "worker profile includes coordinator UI apps:$leaked"; else pass "worker profile has no coordinator UI apps"; fi
+for app in granola slack zoom microsoft-teams discord obs screen-studio spotify google-chrome firefox notion superhuman figma bartender rescuetime; do
+    entries "$ROOT/Brewfile.coordinator" | grep -qx "cask $app" || fail "Brewfile.coordinator is missing $app"
+done
+pass "coordinator profile has the interactive desktop apps"
+
+# Brewfile is a loader for base + coordinator; check it with a stand-in for brew's DSL.
+if command -v ruby >/dev/null 2>&1; then
+    loader=$(cd / && ruby -e '
+        class Dsl
+          attr_reader :entries
+          def initialize(path); @entries = []; instance_eval(File.read(path), path); end
+          %w[tap brew cask mas uv].each { |k| define_method(k) { |name, *_args, **_opts| @entries << "#{k} #{name}" } }
+        end
+        puts Dsl.new(ARGV[0]).entries' "$ROOT/Brewfile" | sort)
+    expected=$(cd "$ROOT" && entries Brewfile.base Brewfile.coordinator | sort)
+    if [ "$loader" = "$expected" ]; then pass "Brewfile loads base + coordinator"; else fail "Brewfile does not load exactly base + coordinator"; fi
+else
+    echo "  SKIP: ruby not installed, cannot check the Brewfile loader"
+fi
+
+# Check each profile's combined Brewfile with brew bundle
+if command -v brew &>/dev/null; then
+    for profile in worker coordinator; do
+        combined=$(mktemp)
+        cat "$ROOT/Brewfile.base" "$ROOT/Brewfile.$profile" > "$combined"
+        if brew bundle list --file="$combined" --all >/dev/null; then
+            pass "$profile profile Brewfile syntax is valid"
+        else
+            fail "$profile profile Brewfile could not be parsed"
+        fi
+        rm -f "$combined"
+    done
+else
+    echo "  SKIP: brew not installed, cannot validate Brewfile syntax"
 fi
 
 echo ""

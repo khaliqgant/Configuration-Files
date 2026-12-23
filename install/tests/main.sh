@@ -41,7 +41,8 @@ check_output "brew bundle"
 
 # mise
 check_output "mise install"
-check_output "screen-share"
+# symlinks.sh installs the screen-share command on macOS only
+if [[ "$(uname)" == Darwin ]]; then check_output "screen-share"; fi
 
 # npm
 check_output "npm install -g"

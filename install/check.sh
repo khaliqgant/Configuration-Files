@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
 #
 # Audit script: checks what's installed vs what should be installed.
-# Run: bash install/check.sh
+# Run: bash install/check.sh [--profile=worker|coordinator]
 #
 
 CONFIG_DIR=$(cd "$(dirname "$0")/.." && pwd)
 DATA_DIR="$CONFIG_DIR/install/data"
+# shellcheck source=lib/profile.sh
+source "$CONFIG_DIR/install/lib/profile.sh"
+# shellcheck source=lib/workspace.sh
+source "$CONFIG_DIR/install/lib/workspace.sh"
+
+profile_arg=""
+for arg in "$@"; do
+    case "$arg" in
+        --profile=*) profile_arg="${arg#--profile=}"; [[ -n "$profile_arg" ]] || { echo "Empty --profile" >&2; exit 2; } ;;
+        *) echo "Usage: bash install/check.sh [--profile=worker|coordinator]" >&2; exit 2 ;;
+    esac
+done
+PROFILE=$(resolve_profile "$profile_arg") || exit 2
 
 # Counters
 PASS_COUNT=0
@@ -28,13 +41,15 @@ section() { echo -e "\n${CYAN}${BOLD}[$1]${NC}"; }
 
 # ─── 1. Homebrew ──────────────────────────────────────────────────────────────
 
+echo "Machine profile: $PROFILE"
+
 section "Homebrew"
 
 if command -v brew >/dev/null 2>&1; then
     pass "Homebrew installed"
 
-    if bash "$CONFIG_DIR/install/apps.sh" --check; then
-        pass "Brewfile dependencies satisfied"
+    if bash "$CONFIG_DIR/install/apps.sh" --check "--profile=$PROFILE"; then
+        pass "Brewfile dependencies satisfied ($(brewfiles_for "$PROFILE"))"
     else
         miss "Missing Brewfile dependencies (see above)"
     fi
@@ -259,8 +274,9 @@ for file in "$CONFIG_DIR"/.*; do
     fi
 done
 
-# ─── 8. Dropbox symlink ──────────────────────────────────────────────────────
+# ─── 8. Dropbox symlink (coordinator) ────────────────────────────────────────
 
+if [ "$PROFILE" = coordinator ]; then
 section "Dropbox"
 
 if [ -d "$HOME/Dropbox" ] || [ -L "$HOME/Dropbox" ]; then
@@ -272,6 +288,85 @@ if [ -d "$HOME/Dropbox" ] || [ -L "$HOME/Dropbox" ]; then
     fi
 else
     miss "~/Dropbox not found"
+fi
+fi
+
+# ─── Worker node (worker profile) ────────────────────────────────────────────
+
+if [ "$PROFILE" = worker ]; then
+section "Worker node"
+
+if command -v pmset >/dev/null 2>&1; then
+    pm=$(pmset -g 2>/dev/null || true)
+    if echo "$pm" | grep -Eq '^[[:space:]]*sleep[[:space:]]+0'; then pass "System sleep disabled"; else miss "System sleep enabled (bash install/worker-macos-defaults.sh)"; fi
+    if echo "$pm" | grep -Eq '^[[:space:]]*autorestart[[:space:]]+1'; then pass "Restart after power loss"; else miss "autorestart off (bash install/worker-macos-defaults.sh)"; fi
+else
+    warn "pmset not available — cannot check power settings"
+fi
+
+# Agents on workers work only on the external drive.
+volume=$(worker_volume)
+projects=$(worker_projects_dir)
+if [ -z "$volume" ]; then
+    miss "WORKER_EXTERNAL_VOLUME not set in $machine_profile_env (agents must work on the external drive)"
+elif [ ! -d "$volume" ]; then
+    miss "External drive $volume not mounted"
+elif workspace_is_internal "$volume"; then
+    miss "WORKER_EXTERNAL_VOLUME $volume is on the internal disk"
+else
+    pass "External drive $volume mounted"
+    if [ -d "$projects" ] && ! workspace_is_internal "$projects"; then
+        pass "Workspace $projects on the external drive"
+    else
+        miss "Workspace $projects missing or on the internal disk (bash install/worker-workspace.sh)"
+    fi
+fi
+if grep -qs 'BEGIN worker-node rules' "$HOME/.claude/CLAUDE.md" && grep -qs 'BEGIN worker-node rules' "$HOME/.codex/AGENTS.md"; then
+    pass "Worker-node rules in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md"
+else
+    warn "Worker-node rules missing from agent instructions (bash install/worker-workspace.sh)"
+fi
+internal_items=$(internal_work_items)
+if [ -z "$internal_items" ]; then
+    pass "No repos/worktrees accumulating on the internal drive"
+else
+    warn "$(printf '%s\n' "$internal_items" | wc -l | tr -d ' ') repo(s)/worktree(s) on the internal drive; move them under ${projects:-the external drive}:"
+    printf '%s\n' "$internal_items" | head -10 | sed 's/^/        /'
+fi
+
+if launchctl print system/com.openssh.sshd >/dev/null 2>&1 || nc -z localhost 22 >/dev/null 2>&1; then
+    pass "Remote Login (SSH) on"
+else
+    miss "Remote Login (SSH) off"
+fi
+
+if [ -d "/Applications/Agent Relay.app" ]; then pass "Agent Relay Desktop installed"; else miss "Agent Relay Desktop missing (bash install/agent-relay.sh)"; fi
+if [ -S "$(sed -n '1p' "$HOME/.agentworkforce/desktop/relay-socket" 2>/dev/null)" ]; then pass "Agent Relay socket up"; else warn "Agent Relay socket not found — open Agent Relay"; fi
+
+if command -v aside >/dev/null 2>&1 || [ -x "$HOME/.local/bin/aside" ]; then pass "Aside CLI installed"; else miss "Aside CLI missing (bash install/aside-setup.sh)"; fi
+if grep -qs '"agent-relay"' "$HOME"/.aside/u/*/settings.json; then pass "Aside has the Agent Relay MCP server"; else warn "Aside Agent Relay MCP not configured (bash install/aside-setup.sh)"; fi
+
+if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
+    pass "GitHub CLI authenticated"
+else
+    miss "GitHub CLI not authenticated (bash install/worker-tokens.sh)"
+fi
+
+# Opt-in runners (install/worker-runner.sh): only checked when slots are configured.
+if ls "$HOME"/.config/fleet-runner/*.env >/dev/null 2>&1; then
+    if runner_status=$(bash "$CONFIG_DIR/install/worker-runner.sh" status --check 2>&1); then
+        pass "Self-hosted runner slots healthy"
+    else
+        miss "Self-hosted runner slots need attention (bash install/worker-runner.sh status)"
+    fi
+    echo "$runner_status" | sed 's/^/        /'
+fi
+
+if launchctl list 2>/dev/null | grep -q com.khaliqgant.aw-disk-cleanup; then
+    pass "aw-disk-cleanup LaunchAgent loaded"
+else
+    miss "aw-disk-cleanup LaunchAgent not loaded (bash launchd/install-aw-disk-cleanup.sh)"
+fi
 fi
 
 # ─── 9. Services ─────────────────────────────────────────────────────────────
@@ -315,5 +410,5 @@ if [ $MISS_COUNT -gt 0 ] || [ $WARN_COUNT -gt 0 ]; then
     if [ $WARN_COUNT -gt 0 ]; then
         echo "  2. Review warnings above — old version managers should be removed"
     fi
-    echo "  3. Re-run this script to verify: bash install/check.sh"
+    echo "  3. Re-run this script to verify: bash install/check.sh --profile=$PROFILE"
 fi
