@@ -22,7 +22,7 @@ done
 for step in "pmset -a sleep 0" "autorestart 1" "setremotelogin on" "com.apple.screensharing" \
     "vault 'Worker Nodes'" "agent-relay" "aside skills install" \
     "agentrelay.com/cloud/api/v1/mcp/shared-sessions" "Aside and sign in with Google" \
-    "install-aw-disk-cleanup.sh" "MACHINE_PROFILE=worker" "brew bundle install --no-upgrade" "mise install"; do
+    "install-aw-disk-cleanup.sh" "MACHINE_PROFILE=worker" "external-drive workspace" "brew bundle install --no-upgrade" "mise install"; do
     has "$worker" "$step" worker
 done
 # Tokens are restored before repositories are cloned.

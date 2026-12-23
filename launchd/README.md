@@ -11,7 +11,12 @@ was outpacing a single daily run).
 2. `rm -rf ~/.npm/_npx` — the npx package cache, which `npm cache clean` does **not** touch
    and is usually the larger of the two (seen at 4.2G vs 125M for `_cacache`). Rebuildable.
 3. `rm -rf ~/.cache/codex-runtimes`
-4. NON-FORCE `git worktree remove` across every clone in `~/Projects/AgentWorkforce`.
+4. NON-FORCE `git worktree remove` across every clone on the internal drive (`~/Projects`) **and**
+   every mounted, writable external drive (`/Volumes/*`, e.g. `/Volumes/T7`, `/Volumes/Paris Drive`,
+   plus `WORKER_EXTERNAL_VOLUME` / `WORKER_PROJECTS_DIR`). Runner volumes (`fleet-*`), Time Machine
+   disks and `/Volumes/Macintosh HD` (a link to `/`) are skipped. A worktree must be idle for
+   `WORKTREE_MIN_AGE_H` hours (default 6): its directory, index, HEAD and reflog untouched, and no
+   `index.lock`. (Until 2026-12 this step only covered `~/Projects/AgentWorkforce`.)
    Owners are found by searching for `.git` **directories** to depth 3 — they are *not*
    always top-level. A top-level dir can be a plain container holding the real clone
    below it (`relay/checkout`, `customer-agents/<repo>`); the old top-level-only check
@@ -37,7 +42,10 @@ skipped ~8 cleanups, leaving no error in the log — only a start line with no m
 done line. **To spot it: `grep -c 'start' log` vs `grep -c 'done' log` should match.**
 The worktree phase also has a 40-minute overall deadline and logs when it stops early.
 
-5. On worker Macs set up with `--runner`: `fleet-runner-job --cleanup` deletes leftover Tart job
+5. On worker Macs: removes the worker drive's npx cache and agent scratch idle for
+   `AGENT_TMP_MAX_AGE_D` days (default 7) under `$WORKER_EXTERNAL_VOLUME/agent-tmp` (and its `tmp/`,
+   the worker shells' `TMPDIR`).
+6. On worker Macs set up with `--runner`: `fleet-runner-job --cleanup` deletes leftover Tart job
    guests and staging when no job is running, and prunes Tart caches older than 14 days. It only
    acts on `$WORKER_EXTERNAL_VOLUME/fleet-runner`, never on the internal disk.
 

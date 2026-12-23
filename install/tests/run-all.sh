@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Ignore this machine's own profile settings so results match on every Mac.
 export MACHINE_PROFILE_ENV=/dev/null
-unset MACHINE_PROFILE WORKER_KEEP WORKER_KEEP_FILE WORKER_EXTERNAL_VOLUME WORKER_RUNNER_FORCE WORKER_RUNNER_DENY_HOSTS
+unset MACHINE_PROFILE WORKER_KEEP WORKER_KEEP_FILE WORKER_EXTERNAL_VOLUME WORKER_PROJECTS_DIR WORKER_RUNNER_FORCE WORKER_RUNNER_DENY_HOSTS
 
 echo "========================================"
 echo "  Data & Config Validation"
@@ -31,6 +31,7 @@ bash "$SCRIPT_DIR/worker-tokens.sh"
 bash "$SCRIPT_DIR/worker-prune.sh"
 bash "$SCRIPT_DIR/aside-setup.sh"
 bash "$SCRIPT_DIR/worker-runner.sh"
+bash "$SCRIPT_DIR/worker-workspace.sh"
 
 echo ""
 echo "========================================"

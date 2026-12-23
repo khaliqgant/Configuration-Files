@@ -130,6 +130,8 @@ if (( $+commands[npm] )); then export PATH="$(npm config get prefix)/bin:$PATH";
 [[ -f $HOME/.daytona.completion_script.zsh ]] && source $HOME/.daytona.completion_script.zsh
 
 [[ -f ~/.secrets.zsh ]] && source ~/.secrets.zsh
+# Worker nodes: external-drive workspace, TMPDIR and caches (no-op elsewhere)
+[[ -f ~/Configuration-Files/zshes/worker.zsh ]] && source ~/Configuration-Files/zshes/worker.zsh
 path=("$HOME/superset/bin" $path)
 
 # Claude logins (separate via CLAUDE_CONFIG_DIR): claude-<name> = always that account, one per

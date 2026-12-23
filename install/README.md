@@ -45,6 +45,7 @@ Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without 
 | --- | --- |
 | `apps` | Brewfile.base + Brewfile.worker |
 | `worker-defaults` | `worker-macos-defaults.sh`: never sleep, restart after a power loss or freeze, wake on network, Remote Login, Screen Sharing, no screen saver, crash dialogs or automatic macOS upgrade restarts |
+| `workspace` | `worker-workspace.sh`: checks `WORKER_EXTERNAL_VOLUME` is a mounted external drive, creates `WORKER_PROJECTS_DIR` (default `<drive>/Projects`), `<drive>/agent-tmp` and `<drive>/caches`, and writes the worker-node rules into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` |
 | `worker-tokens` | `worker-tokens.sh`: GitHub CLI and git credentials, SSH key, Agent Relay workspace and API keys from 1Password (see below) |
 | `shell` `vim` `mise` `repos` `npms` `pip` `gem` `cli-tools` | the same as the coordinator |
 | `disk-cleanup` | `launchd/install-aw-disk-cleanup.sh` (see launchd/README.md) |
@@ -52,6 +53,27 @@ Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without 
 | `aside` | `aside-setup.sh`: Aside CLI, `aside skills install`, the hosted Agent Relay MCP server (`https://agentrelay.com/cloud/api/v1/mcp/shared-sessions`, auth auto) and the sign-in checklist |
 
 Fonts, Terminal settings, desktop macOS preferences, Mackup and app setup are skipped. Add `--runner` to also install the opt-in self-hosted runner tooling (step `runner`; see [Optional: self-hosted GitHub Actions runners](#optional-self-hosted-github-actions-runners)).
+
+### Standing rule: external drive only, always clean up
+
+**Agents on worker nodes work only on the external hard drive, and always clean up after themselves.**
+
+- Set the drive in `~/.config/machine-profile.env` before bootstrap (or re-run `bash install/worker-workspace.sh` afterwards):
+
+  ```sh
+  WORKER_EXTERNAL_VOLUME=/Volumes/T7                 # the worker's external drive
+  WORKER_PROJECTS_DIR=/Volumes/T7/Projects           # optional; this is the default
+  ```
+
+- **Where agents work:** repositories and worktrees go under `WORKER_PROJECTS_DIR`, and scratch goes under `<drive>/agent-tmp`. Worker shells (`zshes/worker.zsh`, loaded by `.zshrc`) point `TMPDIR` and the npm, uv, bun and pnpm caches at the drive, and add `wp` to jump to the workspace. Nothing goes under `~/Projects`, `~/Sites`, `/tmp` or `/private/tmp` on the internal disk. If the drive is not mounted, agents stop and report it instead of falling back to the internal disk.
+- **Cleaning up:** when a task ends, agents push what they need, `git worktree remove` their worktrees, delete their scratch and temp files, and stop the processes they started.
+- **How agents learn the rule:** the `workspace` step writes it as a managed block into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, replaced on every run. The rest of each file is kept.
+- **Backstop:** the `aw-disk-cleanup` LaunchAgent runs 4 times a day on both drives (see launchd/README.md).
+  - It removes clean worktrees idle for 6 hours (12 under `/private/tmp`) from `~/Projects` and every mounted external drive.
+  - It deletes agent scratch idle for 7 days.
+  - It never touches dirty or locked worktrees, and committed branches stay in their clones.
+  - Keep handoff notes in a repository or a private doc, not in `agent-tmp`.
+- **Checks:** `bash install/check.sh --profile=worker` checks the drive, the workspace and the agent rules. It warns about any repositories or worktrees accumulating on the internal drive and lists them.
 
 ### Relay-assisted finish
 

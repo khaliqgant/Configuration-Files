@@ -42,7 +42,7 @@ export MACHINE_PROFILE=$profile
 # defaults, restores worker tokens before cloning repositories, and adds Agent Relay,
 # Aside and the disk cleanup LaunchAgent.
 if [[ "$profile" == worker ]]; then
-    steps=(apps worker-defaults worker-tokens shell vim mise repos npms pip gem cli-tools disk-cleanup agent-relay aside)
+    steps=(apps worker-defaults workspace worker-tokens shell vim mise repos npms pip gem cli-tools disk-cleanup agent-relay aside)
     # Opt-in: self-hosted GitHub Actions runners in disposable Tart guests.
     [[ $runner -eq 0 ]] || steps+=(runner)
 else
@@ -140,6 +140,11 @@ fi
 if should_run worker-defaults; then
     echo "setting headless worker macOS defaults"
     bash worker-macos-defaults.sh
+fi
+
+if should_run workspace; then
+    echo "setting up the external-drive workspace and worker-node rules"
+    bash worker-workspace.sh
 fi
 
 if should_run worker-tokens; then

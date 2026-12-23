@@ -8,6 +8,8 @@ CONFIG_DIR=$(cd "$(dirname "$0")/.." && pwd)
 DATA_DIR="$CONFIG_DIR/install/data"
 # shellcheck source=lib/profile.sh
 source "$CONFIG_DIR/install/lib/profile.sh"
+# shellcheck source=lib/workspace.sh
+source "$CONFIG_DIR/install/lib/workspace.sh"
 
 profile_arg=""
 for arg in "$@"; do
@@ -300,6 +302,36 @@ if command -v pmset >/dev/null 2>&1; then
     if echo "$pm" | grep -Eq '^[[:space:]]*autorestart[[:space:]]+1'; then pass "Restart after power loss"; else miss "autorestart off (bash install/worker-macos-defaults.sh)"; fi
 else
     warn "pmset not available — cannot check power settings"
+fi
+
+# Agents on workers work only on the external drive.
+volume=$(worker_volume)
+projects=$(worker_projects_dir)
+if [ -z "$volume" ]; then
+    miss "WORKER_EXTERNAL_VOLUME not set in $machine_profile_env (agents must work on the external drive)"
+elif [ ! -d "$volume" ]; then
+    miss "External drive $volume not mounted"
+elif workspace_is_internal "$volume"; then
+    miss "WORKER_EXTERNAL_VOLUME $volume is on the internal disk"
+else
+    pass "External drive $volume mounted"
+    if [ -d "$projects" ] && ! workspace_is_internal "$projects"; then
+        pass "Workspace $projects on the external drive"
+    else
+        miss "Workspace $projects missing or on the internal disk (bash install/worker-workspace.sh)"
+    fi
+fi
+if grep -qs 'BEGIN worker-node rules' "$HOME/.claude/CLAUDE.md" && grep -qs 'BEGIN worker-node rules' "$HOME/.codex/AGENTS.md"; then
+    pass "Worker-node rules in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md"
+else
+    warn "Worker-node rules missing from agent instructions (bash install/worker-workspace.sh)"
+fi
+internal_items=$(internal_work_items)
+if [ -z "$internal_items" ]; then
+    pass "No repos/worktrees accumulating on the internal drive"
+else
+    warn "$(printf '%s\n' "$internal_items" | wc -l | tr -d ' ') repo(s)/worktree(s) on the internal drive; move them under ${projects:-the external drive}:"
+    printf '%s\n' "$internal_items" | head -10 | sed 's/^/        /'
 fi
 
 if launchctl print system/com.openssh.sshd >/dev/null 2>&1 || nc -z localhost 22 >/dev/null 2>&1; then
