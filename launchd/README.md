@@ -54,3 +54,5 @@ launchctl bootout gui/$(id -u)/com.khaliqgant.aw-disk-cleanup        # disable
 ```
 
 Deployed on: this Mac, sf-mini, finn-mini.
+
+New worker Macs get it from `bash install/run.sh --profile=worker` (step `disk-cleanup`).

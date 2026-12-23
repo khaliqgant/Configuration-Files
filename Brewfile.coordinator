@@ -1,0 +1,81 @@
+# Coordinator profile: the interactive desktop Mac. Installed after Brewfile.base.
+# Meetings, chat, media, browsers, editors and menu-bar utilities live here.
+# install/worker-prune.sh uses the casks below (with their app-bundle comments)
+# to find coordinator-only apps on existing worker Macs.
+
+# Command line tools and libraries
+brew 'mackup'
+brew 'mas'
+
+# Desktop apps and standalone binaries. The installer respects existing app bundles.
+cask '1password' # 1Password.app
+cask 'alfred' # Alfred 6.app
+cask 'antigravity' # Antigravity.app
+cask 'bartender' # Bartender 7.app
+cask 'block-buzz' # Buzz.app
+cask 'capy' # Capy.app
+cask 'chatgpt' # ChatGPT.app
+cask 'claude' # Claude.app
+cask 'clipy' # Clipy.app
+cask 'conductor' # Conductor.app
+cask 'db-browser-for-sqlite' # DB Browser for SQLite.app
+cask 'dbngin' # DBngin.app
+cask 'devin-desktop' # Devin.app
+cask 'discord' # Discord.app
+cask 'displaylink' # DisplayLink Manager.app
+cask 'divvy' # Divvy.app
+cask 'docker-desktop' # Docker.app
+cask 'dropbox' # Dropbox.app
+cask 'droplr' # Droplr.app
+cask 'factory' # Factory.app
+cask 'fathom' # Fathom.app
+cask 'figma' # Figma.app
+cask 'firefox' # Firefox.app
+cask 'gather' # Gather.app
+cask 'ghostty' # Ghostty.app
+cask 'github' # GitHub Desktop.app
+cask 'github-copilot-app' # GitHub Copilot.app
+cask 'google-chrome' # Google Chrome.app
+cask 'google-drive' # Google Drive.app
+cask 'granola' # Granola.app
+cask 'grok-bot' # Grok Bot.app
+cask 'grok-build-app' # Grok Build.app
+cask 'istat-menus' # iStat Menus.app
+cask 'iterm2' # iTerm.app
+cask 'kiro' # Kiro.app
+cask 'linear' # Linear.app
+cask 'loom' # Loom.app
+cask 'macvim-app' # MacVim.app
+cask 'microsoft-teams' # Microsoft Teams.app
+cask 'notion' # Notion.app
+cask 'obs' # OBS.app
+cask 'opencode-desktop' # OpenCode.app
+cask 'openwork' # OpenWork.app
+cask 'paseo' # Paseo.app
+cask 'postico' # Postico 2.app
+cask 'postman' # Postman.app
+cask 'rescuetime' # RescueTime.app
+cask 'screen-studio' # Screen Studio.app
+cask 'sequel-ace' # Sequel Ace.app
+cask 'slack' # Slack.app
+cask 'slashy' # Slashy.app
+cask 'spotify' # Spotify.app
+cask 'sublime-text' # Sublime Text.app
+cask 'superhuman' # Superhuman.app
+cask 'telegram' # Telegram.app
+cask 'textmate' # TextMate.app
+cask 'transmit' # Transmit.app
+cask 'visual-studio-code' # Visual Studio Code.app
+cask 'vlc' # VLC.app
+cask 'warp' # Warp.app
+cask 'wispr-flow' # Wispr Flow.app
+cask 'xbar' # xbar.app
+cask 'xdeck' # XDeck.app
+cask 'zed' # Zed.app
+cask 'zoom' # zoom.us.app
+
+# Mac App Store (sign in first)
+mas 'BetterSnapTool', id: 417375580
+mas 'Day One', id: 1055511498
+mas 'reMarkable', id: 1276493162
+mas 'WhatsApp', id: 310633997

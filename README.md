@@ -2,13 +2,27 @@
 
 Follow the [Mac setup guide](install/README.md) to rebuild a machine, synchronize applications, restore screen sharing or audit an existing installation.
 
+Every Mac is either the interactive **coordinator** (the default) or a headless **worker** agent Mac mini:
+
 ```sh
 cd ~/Configuration-Files
 bash install/apps.sh --plan
-bash install/run.sh --dry-run
+bash install/run.sh --dry-run                    # coordinator
+bash install/run.sh --profile=worker --dry-run   # worker
 ```
 
-The [Brewfile](Brewfile) tracks Homebrew, App Store and uv packages. Private host lists, passwords and credentials stay outside this repository.
+### New worker Mac mini
+
+```sh
+xcode-select --install   # once
+git clone https://github.com/khaliqgant/Configuration-Files.git ~/Configuration-Files && cd ~/Configuration-Files
+read -rs OP_SERVICE_ACCOUNT_TOKEN && export OP_SERVICE_ACCOUNT_TOKEN   # Worker Nodes service-account token
+bash install/run.sh --profile=worker
+```
+
+This installs only the shared CLI tools plus the worker apps, and applies headless power and sharing defaults. It restores worker tokens from 1Password and installs Agent Relay, Aside and the disk-cleanup LaunchAgent. Then approve the Agent Relay sign-in link and let an agent on the mini finish Relay setup. Finish by signing in to Aside. See [New worker Mac mini](install/README.md#new-worker-mac-mini). On existing minis, `bash install/worker-prune.sh` lists the coordinator-only apps that could be removed.
+
+[Brewfile.base](Brewfile.base) (shared CLI tools), [Brewfile.worker](Brewfile.worker) and [Brewfile.coordinator](Brewfile.coordinator) track Homebrew, App Store and uv packages. The plain [Brewfile](Brewfile) loads base + coordinator. Private host lists, passwords and credentials stay outside this repository.
 
 ## Vim
 

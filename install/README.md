@@ -1,6 +1,19 @@
 # Rebuild a Mac
 
-Use a normal account with administrator access. Install the Xcode command line tools and sign in to the Mac App Store with the account that owns your apps. The App Store step only restores previous acquisitions. Review the Brewfile and install scripts before running them.
+Every Mac uses one of two machine profiles:
+
+| Profile | Machine | Homebrew packages | Setup |
+| --- | --- | --- | --- |
+| `coordinator` (default) | the interactive desktop Mac | Brewfile.base + Brewfile.coordinator | full desktop: fonts, Terminal, macOS preferences, Mackup, app setup |
+| `worker` | a headless agent Mac mini | Brewfile.base + Brewfile.worker | headless defaults, worker tokens, Agent Relay, Aside, disk cleanup; no UI-only steps |
+
+Brewfile.base holds the shared CLI and developer tools. Brewfile.worker stays minimal (Aside and Tailscale; the Agent Relay installer adds Agent Relay Desktop and its CLI). Brewfile.coordinator holds meeting, chat, media, browser, editor and menu-bar apps. The plain Brewfile loads base + coordinator, so `brew bundle` from the repository root still installs the full coordinator set.
+
+`run.sh`, `apps.sh` and `check.sh` take `--profile=worker|coordinator`. Without the flag they use `MACHINE_PROFILE` from the environment, then `MACHINE_PROFILE=` in `~/.config/machine-profile.env`, then `coordinator`. A worker run records `MACHINE_PROFILE=worker` in that file, so later runs on the mini pick the worker profile without the flag.
+
+## New coordinator Mac
+
+Use a normal account with administrator access. Install the Xcode command line tools and sign in to the Mac App Store with the account that owns your apps. The App Store step only restores previous acquisitions. Review the Brewfiles and install scripts before running them.
 
 ```sh
 xcode-select --install
@@ -13,11 +26,79 @@ bash install/run.sh
 
 The full run installs applications, fonts, Terminal settings, macOS preferences, shell plugins, Vim and developer tools. It also clones the repositories in install/data/repos.txt and sets up launch agents. Configure GitHub access before the repositories step. Settings that rely on Dropbox need the desktop app signed in and synced. The installer can link ~/Dropbox to an existing ~/Ingliq Dropbox. It skips Mackup if there is no Dropbox/Mackup directory.
 
-The dotfile installer backs up conflicting files in ~/.local/state/configuration-files/. Review those backups before discarding them, particularly local Git and mise settings. The global mise link uses mise.toml. The separate mise-global.toml is an alternative profile. Only PostgreSQL 15 is requested as a Homebrew service. MySQL is installed without starting it. Obsolete pidof and MailHog packages are excluded. Review the individual third-party packages marked trusted in the Brewfile before installing.
+The dotfile installer backs up conflicting files in ~/.local/state/configuration-files/. Review those backups before discarding them, particularly local Git and mise settings. The global mise link uses mise.toml. The separate mise-global.toml is an alternative profile. Only PostgreSQL 15 is requested as a Homebrew service. MySQL is installed without starting it. Obsolete pidof and MailHog packages are excluded. Review the individual third-party packages marked trusted in the Brewfiles before installing.
+
+## New worker Mac mini
+
+Before you start: sign in to the mini's admin account (locally or over Screen Sharing), connect it to the network, and have a 1Password service-account token that can read the **Worker Nodes** vault. Then, in Terminal on the mini:
+
+```sh
+xcode-select --install   # once; wait for it to finish
+git clone https://github.com/khaliqgant/Configuration-Files.git ~/Configuration-Files && cd ~/Configuration-Files
+read -rs OP_SERVICE_ACCOUNT_TOKEN && export OP_SERVICE_ACCOUNT_TOKEN   # paste the token; it is not shown or saved
+bash install/run.sh --profile=worker
+```
+
+Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without a service-account token, the tokens step runs `op signin` instead. The worker run does these steps in order. Resume from any of them with `--from=STEP`:
+
+| Step | What it does |
+| --- | --- |
+| `apps` | Brewfile.base + Brewfile.worker |
+| `worker-defaults` | `worker-macos-defaults.sh`: never sleep, restart after a power loss or freeze, wake on network, Remote Login, Screen Sharing, no screen saver, crash dialogs or automatic macOS upgrade restarts |
+| `worker-tokens` | `worker-tokens.sh`: GitHub CLI and git credentials, SSH key, Agent Relay workspace and API keys from 1Password (see below) |
+| `shell` `vim` `mise` `repos` `npms` `pip` `gem` `cli-tools` | the same as the coordinator |
+| `disk-cleanup` | `launchd/install-aw-disk-cleanup.sh` (see launchd/README.md) |
+| `agent-relay` | `agent-relay.sh`: Agent Relay Desktop from the checksum-verified release, the `agent-relay` CLI, the setting-up-agent-relay-desktop skill for Claude Code and Codex, and the device sign-in link |
+| `aside` | `aside-setup.sh`: Aside CLI, `aside skills install`, the hosted Agent Relay MCP server (`https://agentrelay.com/cloud/api/v1/mcp/shared-sessions`, auth auto) and the sign-in checklist |
+
+Fonts, Terminal settings, desktop macOS preferences, Mackup and app setup are skipped.
+
+### Relay-assisted finish
+
+Bootstrap leaves only steps that need a person to sign in. Agents on Agent Relay handle the rest:
+
+1. **Approve Agent Relay.** The `agent-relay` step prints an approval link for the workspace stored in 1Password. Open it on any phone or browser. To get a new link, run `bash install/agent-relay.sh` again.
+2. **Let an agent finish Relay setup.** On the mini, run `tmux new -s relay`, start `claude` and ask: *"Use the setting-up-agent-relay-desktop skill to finish Agent Relay setup on this Mac, then message the coordinator with this session's address."* The agent sets sharing, auto-activation and direct delivery, registers itself and sends its `agent@machine` address.
+3. **Confirm from the coordinator.** A coordinator agent checks that the new worker appears in the Relay agent list and can message it.
+4. **Sign in to Aside.** Over Screen Sharing (`screen-share HOST`), work through `bash install/aside-setup.sh --checklist`: sign in to Aside with Google; link a Claude, ChatGPT or Grok account (or an Aside Pro plan); in Settings > Developers > Skill & MCP, click Connect on the `agent-relay` server and approve the sign-in. If Aside has not created its settings yet, run `bash install/aside-setup.sh` again after signing in.
+5. **Verify.** `bash install/check.sh` checks power settings, Remote Login, Agent Relay, Aside, GitHub auth and the disk-cleanup LaunchAgent.
+
+LaunchAgents start only after the worker account logs in. After a power cut, log in once over Screen Sharing, or turn on automatic login (this needs FileVault off).
+
+### Worker tokens in 1Password
+
+Nothing secret is committed. `worker-tokens.sh` reads the item **Worker Node Bootstrap** in the vault **Worker Nodes**. Every field is optional:
+
+| Field | Installed as |
+| --- | --- |
+| `github-token` | `gh auth login --with-token` (token passed on standard input) and `gh auth setup-git` |
+| `ssh-private-key` | `~/.ssh/worker_ed25519` (mode 600) with a `Host github.com` entry. GitHub host keys are pinned from `gh api meta`. |
+| `relay-workspace` | `~/.config/worker-tokens/relay-workspace`, the Agent Relay workspace UUID for the device sign-in |
+
+The optional document **Worker Node env** holds `export NAME=value` lines for API keys. It is written to `~/.config/worker-tokens/env.zsh` (mode 600) and sourced from `~/.secrets.zsh`. A document with any other kind of line is rejected. Override the names with `WORKER_TOKENS_VAULT`, `WORKER_TOKENS_ITEM` and `WORKER_TOKENS_ENV_DOCUMENT`, either in the environment or in `~/.config/machine-profile.env`.
+
+### Existing worker Macs: prune coordinator apps
+
+```sh
+bash install/worker-prune.sh          # dry run: list coordinator-only apps, Login Items and LaunchAgents
+bash install/worker-prune.sh --apply  # remove them (only on a worker profile)
+```
+
+Candidates are the apps listed in Brewfile.coordinator. They are matched by the app-bundle comment after each cask, or by App Store name. Their Login Items and the `~/Library/LaunchAgents` entries under the same vendor bundle-id prefix are also candidates. Removal can be undone: Homebrew casks are uninstalled (reinstall with `apps.sh`), other apps go to the Trash, and LaunchAgent plists are unloaded and moved to `~/.local/state/configuration-files/worker-prune/`.
+
+Keep a host's own workloads with a per-host keep list. Each entry is a case-insensitive substring of an app name, cask, bundle id, Login Item or LaunchAgent label:
+
+```sh
+# ~/.config/machine-profile.env
+MACHINE_PROFILE=worker
+WORKER_KEEP="Xcode, OpenClaw, Miya, codexgate"
+```
+
+Alternatively, put one pattern per line in `~/.config/worker-keep.txt` (the host allowlist). Built-in defaults always keep Xcode, Agent Relay, Aside, Tailscale, 1Password, Docker, OpenClaw, Miya, codexgate, Codex, Homebrew services and this repository's own LaunchAgents.
 
 ## Updating an existing Mac
 
-Run these from the repository root. The app installer accepts a fresh or existing Homebrew installation.
+Run these from the repository root. The app installer accepts a fresh or existing Homebrew installation. Add `--profile=worker` on a worker, or rely on its `~/.config/machine-profile.env`.
 
 ```sh
 bash install/apps.sh --plan        # managed, external or missing casks
@@ -27,11 +108,11 @@ bash install/apps.sh --check       # check dependencies without upgrading
 bash install/check.sh              # broader configuration audit
 ```
 
-The Brewfile is the package inventory. Keep each app's exact bundle name after the cask as a comment. The installer recognizes existing bundles under /Applications and leaves those installations with their current updater. To switch an external app to Homebrew, back up its data and use the vendor's uninstall procedure before rerunning the installer. Homebrew packages are restored at available versions. The installer skips routine upgrades and never runs bundle cleanup.
+The Brewfiles are the package inventory. Shared CLI tools go in Brewfile.base, headless worker apps in Brewfile.worker and interactive apps in Brewfile.coordinator. List each entry in only one file; the tests enforce this and keep UI apps out of the worker profile. Keep each app's exact bundle name after the cask as a comment. The installer recognizes existing bundles under /Applications and leaves those installations with their current updater. To switch an external app to Homebrew, back up its data and use the vendor's uninstall procedure before rerunning the installer. Homebrew packages are restored at available versions. The installer skips routine upgrades and never runs bundle cleanup.
 
-Review changes with `brew bundle dump --file=- --no-vscode --no-go --no-cargo --no-npm`. A dump omits externally installed apps. Keep the app comments and review renamed casks before editing the Brewfile. Homebrew currently maps Cursor to grok-build-app and Windsurf to devin-desktop. WhatsApp comes from the App Store. Disabled casks such as BlueBubbles, Boost Note and Lepton need separate review. App data, licenses, device permissions, company-managed software and local development builds need separate backup or enrollment.
+Review changes with `brew bundle dump --file=- --no-vscode --no-go --no-cargo --no-npm`. A dump omits externally installed apps. Keep the app comments and review renamed casks before editing the Brewfiles. Homebrew currently maps Cursor to grok-build-app and Windsurf to devin-desktop. WhatsApp comes from the App Store. Disabled casks such as BlueBubbles, Boost Note and Lepton need separate review. App data, licenses, device permissions, company-managed software and local development builds need separate backup or enrollment.
 
-If an installer requests admin authorization, run the app command in Terminal on that Mac. Use `bash install/run.sh --from=fonts` to resume the full setup after installing apps. Other step names are in install/run.sh.
+If an installer requests admin authorization, run the app command in Terminal on that Mac. Use `bash install/run.sh --from=fonts` to resume the full setup after installing apps (`--profile=worker --from=worker-defaults` on a worker). Other step names are in install/run.sh.
 
 ## Screen sharing
 
@@ -50,4 +131,4 @@ Mac targets open directly in Screen Sharing. For a tunneled target, --check veri
 
 ## Tests
 
-Run `bash install/tests/run-all.sh` for data validation, installer dry runs and screen sharing tests. The tests use simulated targets and do not need the vault.
+Run `bash install/tests/run-all.sh` for data validation, installer dry runs, both machine profiles, and the screen sharing, worker token, worker prune and Aside setup tests. The tests use simulated targets and stub commands, and do not need the vault. They ignore this Mac's own `~/.config/machine-profile.env`.
