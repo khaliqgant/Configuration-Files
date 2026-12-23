@@ -3,7 +3,8 @@
 # fresh, disposable Tart guest (never on the Mac itself); see bin/fleet-runner-job.
 #
 #   bash install/worker-runner.sh install [--force-runner]   tart, runner tarballs, storage, wrapper
-#   bash install/worker-runner.sh set-op-token                1Password service-account token -> Keychain
+#   bash install/worker-runner.sh set-op-token                runner-only 1Password service-account token -> Keychain
+#   bash install/worker-runner.sh verify-op-token             check that token reads only the "Fleet Runners" vault
 #   bash install/worker-runner.sh add-slot SLOT --repo OWNER/NAME [--os macos|linux]
 #        [--image OCI_IMAGE] [--cpu N] [--memory-mb N] [--op-ref op://...] [--force-runner]
 #   bash install/worker-runner.sh prepare SLOT                pull the slot's guest image (external drive)
@@ -31,10 +32,14 @@ label_prefix=com.khaliqgant.fleet-runner
 RUNNER_VERSION=2.339.0
 RUNNER_SHA_OSX=${FLEET_RUNNER_SHA_OSX:-663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0}
 RUNNER_SHA_LINUX=${FLEET_RUNNER_SHA_LINUX:-e129f0ffb318df105d5bfe077981e1e064fda500be5e9f115574f490d0e21429}
-default_op_ref="op://Worker Nodes/Fleet Runner GitHub/credential"
+# Repo-admin runner credentials live in their own vault, read by a runner-only service
+# account. The shared Worker Nodes account (worker-tokens.sh) must never see them.
+runner_vault=${FLEET_RUNNER_VAULT:-Fleet Runners}
+worker_vault=${WORKER_TOKENS_VAULT:-Worker Nodes}
+default_op_ref="op://$runner_vault/Fleet Runner GitHub/credential"
 softnet=${FLEET_RUNNER_SOFTNET:-/Library/PrivilegedHelperTools/fleet-runner/softnet}
 
-usage() { sed -n '5,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # file_value FILE KEY -> last KEY=value in FILE, unquoted (never sourced).
 file_value() {
   [[ -r "$1" ]] || return 0
@@ -135,7 +140,7 @@ EOF
   [[ -z "$legacy" ]] || echo "Note: infra fleet daemons already run here: $legacy. Retire them before enabling a slot for the same labels."
   cat <<EOF
 Next (each is explicit; nothing registers until enable):
-  bash install/worker-runner.sh set-op-token
+  bash install/worker-runner.sh set-op-token      # runner-only service account ('$runner_vault')
   bash install/worker-runner.sh add-slot <host>-<repo> --repo OWNER/NAME --os macos|linux
   bash install/worker-runner.sh prepare <slot>
   bash install/worker-runner.sh enable <slot>
@@ -145,19 +150,46 @@ EOF
 
 cmd_set_op_token() {
   [[ -t 0 ]] || { echo "Run set-op-token in a terminal; Keychain prompts for the token without echo." >&2; exit 1; }
-  echo "Paste the 1Password service-account token for the Worker Nodes vault at both prompts."
+  echo "Paste the RUNNER-ONLY 1Password service-account token (vault '$runner_vault') at both prompts."
+  echo "Never use the shared '$worker_vault' token here."
   # With -w last, security prompts on the terminal, keeping the token off the command line.
-  security add-generic-password -U -s fleet-runner-op -a "$USER" -l 'fleet-runner 1Password service account' -w
-  local token
-  token=$(security find-generic-password -s fleet-runner-op -a "$USER" -w)
-  if [[ "$token" != ops_* ]]; then
-    token=''
+  security add-generic-password -U -s fleet-runner-op -a "$USER" -l 'fleet-runner 1Password service account (Fleet Runners)' -w
+  if ! cmd_verify_op_token; then
     security delete-generic-password -s fleet-runner-op -a "$USER" >/dev/null 2>&1 || true
-    echo "That does not look like a service-account token (ops_...); removed it." >&2
+    echo "Removed the token from the Keychain." >&2
     exit 1
   fi
-  token=''
   echo "Stored in the login Keychain (service fleet-runner-op). fleet-runner-job reads it at job time."
+}
+
+# cmd_verify_op_token: the stored token must be a service account that can read the runner
+# vault. Access to the shared worker vault (or any other vault) is reported as over-broad.
+cmd_verify_op_token() {
+  local token vaults
+  token=$(security find-generic-password -s fleet-runner-op -a "$USER" -w 2>/dev/null) ||
+    { echo "No runner token in the Keychain (bash install/worker-runner.sh set-op-token)." >&2; return 1; }
+  if [[ "$token" != ops_* ]]; then
+    token=''
+    echo "The stored token is not a 1Password service-account token (ops_...)." >&2
+    return 1
+  fi
+  vaults=$(
+    for v in $(compgen -v OP_SESSION_) OP_ACCOUNT OP_CONNECT_HOST OP_CONNECT_TOKEN; do unset "$v"; done
+    OP_SERVICE_ACCOUNT_TOKEN=$token op vault list --format json | jq -r '.[].name'
+  ) || { token=''; echo "op could not list vaults with the stored token." >&2; return 1; }
+  token=''
+  if ! grep -Fxq "$runner_vault" <<< "$vaults"; then
+    echo "The stored token cannot read the '$runner_vault' vault; it is not the runner-only service account." >&2
+    return 1
+  fi
+  if grep -Fxq "$worker_vault" <<< "$vaults"; then
+    echo "The stored token can read the shared '$worker_vault' vault. Use a service account limited to '$runner_vault'." >&2
+    return 1
+  fi
+  local others
+  others=$(grep -Fxv "$runner_vault" <<< "$vaults" | paste -sd, - || true)
+  [[ -z "$others" ]] || echo "WARNING: the runner token can also read: $others (least privilege: only '$runner_vault')."
+  echo "Runner token OK: reads '$runner_vault', not '$worker_vault'."
 }
 
 cmd_add_slot() {
@@ -185,13 +217,18 @@ cmd_add_slot() {
   esac
   [[ "$cpu" =~ ^[0-9]+$ && "$memory" =~ ^[0-9]+$ ]] || { echo "--cpu and --memory-mb must be integers." >&2; exit 2; }
   [[ "$op_ref" == op://* ]] || { echo "--op-ref must be an op:// reference." >&2; exit 2; }
+  if [[ "$op_ref" == "op://$worker_vault/"* ]]; then
+    echo "--op-ref must not point at the shared '$worker_vault' vault; repo-admin credentials belong in '$runner_vault'." >&2
+    exit 2
+  fi
   local os_label=macOS; [[ "$os" == macos ]] || os_label=Linux
   if [[ -n "$dry" ]]; then echo "Write $config_dir/$slot.env ($repo, $os, labels self-hosted,$os_label,ARM64,$slot)"; return 0; fi
   (umask 077; mkdir -p "$config_dir")
   umask 077
   cat > "$config_dir/$slot.env" <<EOF
-# fleet-runner slot $slot. No secrets here: OP_REF names the 1Password item holding a
-# GitHub credential that may create runners on REPO (read at job time, never stored).
+# fleet-runner slot $slot. No secrets here: OP_REF names the 1Password item (runner-only
+# vault) holding a GitHub credential that may create runners on REPO (read at job time,
+# with the runner-only service account; never stored).
 REPO=$repo
 GUEST_OS=$os
 IMAGE=$image
@@ -331,6 +368,7 @@ set -- ${args[@]+"${args[@]}"}
 case "$command" in
   install) [[ $# -eq 0 ]] || usage; cmd_install ;;
   set-op-token) cmd_set_op_token ;;
+  verify-op-token) cmd_verify_op_token ;;
   add-slot) cmd_add_slot "$@" ;;
   prepare) cmd_prepare "$@" ;;
   enable) cmd_enable "$@" ;;

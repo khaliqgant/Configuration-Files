@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Restores a worker Mac's tokens from 1Password. Nothing secret lives in this repository.
 #
-# Sign-in: export OP_SERVICE_ACCOUNT_TOKEN (a service account scoped to the Worker Nodes
-# vault) before running, or have an account that `op signin` can use.
+# Sign-in: export OP_SERVICE_ACCOUNT_TOKEN (a read-only service account scoped to the
+# Worker Nodes vault, with no access to the runner vault "Fleet Runners") before
+# running, or have an account that `op signin` can use.
 #
 # Reads the item "Worker Node Bootstrap" in the vault "Worker Nodes" (override with
 # WORKER_TOKENS_VAULT / WORKER_TOKENS_ITEM, in the environment or in
@@ -26,6 +27,12 @@ item=${WORKER_TOKENS_ITEM:-$(profile_env_value WORKER_TOKENS_ITEM)}
 item=${item:-Worker Node Bootstrap}
 env_doc=${WORKER_TOKENS_ENV_DOCUMENT:-$(profile_env_value WORKER_TOKENS_ENV_DOCUMENT)}
 env_doc=${env_doc:-Worker Node env}
+# Repo-admin runner credentials live in a separate vault with its own service account
+# (install/worker-runner.sh); the shared worker restore must never read from it.
+if [[ "$vault" == "${FLEET_RUNNER_VAULT:-Fleet Runners}" ]]; then
+  echo "worker-tokens.sh must not read the runner vault '$vault'; it holds repo-admin credentials." >&2
+  exit 2
+fi
 
 case "${1:-}" in
   '') ;;

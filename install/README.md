@@ -89,7 +89,7 @@ LaunchAgents start only after the worker account logs in. After a power cut, log
 
 ### Worker tokens in 1Password
 
-Nothing secret is committed. `worker-tokens.sh` reads the item **Worker Node Bootstrap** in the vault **Worker Nodes**. Every field is optional:
+Nothing secret is committed. `worker-tokens.sh` reads the item **Worker Node Bootstrap** in the vault **Worker Nodes**, using a read-only service account that has no access to the runner vault (**Fleet Runners**; see the runner section). Every field is optional:
 
 | Field | Installed as |
 | --- | --- |
@@ -142,10 +142,15 @@ The LaunchAgent `com.khaliqgant.fleet-runner.<slot>` restarts it after each job,
 
 **Storage.** Tart images and clones (`TART_HOME`), staging, tmp and caches live under `$WORKER_EXTERNAL_VOLUME/fleet-runner`. The installer and every job refuse a path on the internal disk and do nothing while the drive is unmounted. `launchd/aw-disk-cleanup.sh` runs `fleet-runner-job --cleanup`. That deletes leftover job guests and staging when no job is running, and prunes Tart caches older than 14 days. Guest images are kept.
 
-**Credentials.** The GitHub credential is a fine-grained token limited to one repository with Administration read/write, so it can create runners. It lives in 1Password; the default reference is `op://Worker Nodes/Fleet Runner GitHub/credential`, and `--op-ref` sets a different item per repository. Each job reads it with `op`, using a service-account token kept in the login Keychain (`set-op-token`). The credential stays in memory and is passed to curl on stdin. The just-in-time config reaches the guest only on stdin. Neither is ever written to disk, logged or put on a command line.
+**Credentials.** The GitHub credential is a fine-grained token limited to one repository with Administration read/write, so it can create runners. Because it can administer a repository, it is kept apart from everything ordinary workers can read:
+
+- **Vault:** it lives in a dedicated runner vault, **Fleet Runners** (`FLEET_RUNNER_VAULT`), never in the shared **Worker Nodes** vault. The default reference is `op://Fleet Runners/Fleet Runner GitHub/credential`. `--op-ref` sets a different item per repository. `add-slot`, and every job, refuse a reference into Worker Nodes, and `worker-tokens.sh` refuses to read the runner vault.
+- **Who can read it:** only a runner-only 1Password service account. Its token is stored in the login Keychain (`set-op-token`, item `fleet-runner-op`), only on Macs that run runner slots. `verify-op-token`, also run by `set-op-token`, checks that this token can read Fleet Runners but not Worker Nodes, and warns about any other vault it can read. The shared, read-only Worker Nodes service account used by `worker-tokens.sh` must have no access to Fleet Runners. Then an ordinary worker never holds a repo-admin token.
+- **At job time:** each job reads the credential with `op`, using only the Keychain token (or an explicit `FLEET_RUNNER_OP_TOKEN`). It ignores `OP_SERVICE_ACCOUNT_TOKEN` and other 1Password sessions in the environment. The credential stays in memory and is passed to curl on stdin. The just-in-time config reaches the guest only on stdin. Neither is ever written to disk, logged or put on a command line.
 
 ```sh
-bash install/worker-runner.sh set-op-token                       # once; Keychain prompts without echo
+bash install/worker-runner.sh set-op-token                       # once: runner-only (Fleet Runners) token; Keychain prompts without echo
+bash install/worker-runner.sh verify-op-token                    # re-check: reads Fleet Runners, not Worker Nodes
 bash install/worker-runner.sh add-slot sf-mini-relay --repo AgentWorkforce/relay-app            # macOS guest
 bash install/worker-runner.sh add-slot dogpatch-mini-cloud --repo AgentWorkforce/cloud --os linux # Linux guest
 bash install/worker-runner.sh prepare sf-mini-relay              # pull the guest image to the external drive
@@ -161,7 +166,7 @@ Runners register per repository with the labels `self-hosted,macOS,ARM64,<slot>`
 
 - **Secret-free CI only.** Route only test jobs that need no secrets to these runners. Releases, deploys, signing, notarization, TestFlight uploads, and any job using production secrets stay on GitHub-hosted runners.
 - **Never untrusted forks.** Every job that can select a local runner must fall back to a hosted runner for fork pull requests. For example: `runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) && 'macos-15' || vars.CI_MACOS_RUNNER || 'macos-15' }}`. Keep `persist-credentials: false` on checkout.
-- **No production credentials on the Mac.** The only credential is the per-repository runner-registration token in 1Password. Guests get nothing else, and they cannot reach the host, the LAN or the tailnet.
+- **No production credentials on the Mac.** The only runner credential is the per-repository runner-registration token in the Fleet Runners vault, reachable only through the runner-only service account. Guests get nothing else, and they cannot reach the host, the LAN or the tailnet.
 - **Owner steps.** `enable` (registering a live runner) and every change to a repository's `CI_*_RUNNER` variables are explicit owner steps. Nothing in this repository changes those variables.
 
 ## Updating an existing Mac

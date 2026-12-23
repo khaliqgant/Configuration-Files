@@ -10,7 +10,9 @@
 # Never bare-metal: the runner only ever runs inside the guest clone, which is stopped
 # and deleted on every exit path. All Tart images, clones, caches, staging and tmp live
 # under $WORKER_EXTERNAL_VOLUME/fleet-runner; the internal disk is refused.
-# The GitHub credential is read with `op` at mint time, kept only in this process's
+# The GitHub credential is read with `op` at mint time, using only the runner-only
+# 1Password service account (Keychain item fleet-runner-op, vault "Fleet Runners"),
+# never the shared Worker Nodes account. It is kept only in this process's
 # memory and sent to curl on stdin. The single-use JIT runner config reaches the guest
 # only on stdin; neither is ever written to disk, logged or put on a command line.
 set -euo pipefail
@@ -24,6 +26,7 @@ SOFTNET_BLOCK="out @host,in 0.0.0.0/0,out 10.0.0.0/8,out 172.16.0.0/12,out 192.1
 GITHUB_API=${FLEET_GITHUB_API:-https://api.github.com}
 profile_env=${MACHINE_PROFILE_ENV:-$HOME/.config/machine-profile.env}
 config_dir=${FLEET_RUNNER_CONFIG_DIR:-$HOME/.config/fleet-runner}
+worker_vault=${WORKER_TOKENS_VAULT:-Worker Nodes}
 softnet=${FLEET_RUNNER_SOFTNET:-/Library/PrivilegedHelperTools/fleet-runner/softnet}
 
 log() { printf '%s fleet-runner %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
@@ -78,6 +81,8 @@ load_slot() {
   [[ "$cpu" =~ ^[0-9]+$ && "$memory" =~ ^[0-9]+$ && "$max_minutes" =~ ^[0-9]+$ ]] || die "$slot_env: CPU, MEMORY_MB and JOB_MAX_MINUTES must be integers"
   [[ -n "$image" ]] || die "$slot_env: IMAGE is required"
   [[ "$op_ref" == op://* ]] || die "$slot_env: OP_REF must be an op:// reference"
+  # Repo-admin runner credentials never live in the shared worker vault.
+  [[ "$op_ref" != "op://$worker_vault/"* ]] || die "$slot_env: OP_REF must not point at the shared '$worker_vault' vault"
   case "$guest_os" in
     macos) os_label=macOS; runner_os=osx; runner_sha=$RUNNER_SHA_OSX ;;
     linux) os_label=Linux; runner_os=linux; runner_sha=$RUNNER_SHA_LINUX ;;
@@ -185,12 +190,18 @@ guest() { tart_cmd exec -i "$vm" /bin/bash -ec "$1" </dev/null; }
 
 mint() {
   local op_token response
-  op_token=${OP_SERVICE_ACCOUNT_TOKEN:-}
+  # Only the runner-only service account (vault "Fleet Runners") may be used here. A
+  # shared Worker Nodes token in OP_SERVICE_ACCOUNT_TOKEN is deliberately ignored.
+  op_token=${FLEET_RUNNER_OP_TOKEN:-}
   if [[ -z "$op_token" ]]; then
     op_token=$(security find-generic-password -s fleet-runner-op -a "$USER" -w 2>/dev/null) ||
-      die "no 1Password service-account token (bash install/worker-runner.sh set-op-token)"
+      die "no runner-only 1Password service-account token (bash install/worker-runner.sh set-op-token)"
   fi
-  github_credential=$(OP_SERVICE_ACCOUNT_TOKEN=$op_token op read "$op_ref") || die "op read failed for the slot's OP_REF"
+  # Subshell: drop other 1Password sessions; the token goes in the environment, never argv.
+  github_credential=$(
+    for v in $(compgen -v OP_SESSION_) OP_ACCOUNT OP_CONNECT_HOST OP_CONNECT_TOKEN; do unset "$v"; done
+    OP_SERVICE_ACCOUNT_TOKEN=$op_token op read "$op_ref"
+  ) || die "op read failed for the slot's OP_REF"
   op_token=''
   [[ -n "$github_credential" ]] || die "empty GitHub credential from 1Password"
   local name body

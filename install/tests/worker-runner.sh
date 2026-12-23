@@ -50,15 +50,27 @@ case "$1" in
 esac
 exit 0
 SH
+# op: only the runner-only service account can read the runner vault.
 cat > "$tmp/bin/op" <<SH
 #!/bin/bash
-echo "op \$* token=\${OP_SERVICE_ACCOUNT_TOKEN:+set}" >> "\$STUB_LOG"
-[[ "\$1" == read && -n "\${OP_SERVICE_ACCOUNT_TOKEN:-}" ]] && echo '$SECRET'
+echo "op \$* token=\${OP_SERVICE_ACCOUNT_TOKEN:-none} session=\${OP_SESSION_test:-none}" >> "\$STUB_LOG"
+case "\$1 \$2" in
+  "vault list")
+    case "\${OP_SERVICE_ACCOUNT_TOKEN:-}" in
+      ops_RUNNER) echo '[{"name":"Fleet Runners"}]' ;;
+      ops_EXTRA) echo '[{"name":"Fleet Runners"},{"name":"Other"}]' ;;
+      ops_BROAD) echo '[{"name":"Fleet Runners"},{"name":"Worker Nodes"}]' ;;
+      ops_WORKER) echo '[{"name":"Worker Nodes"}]' ;;
+      *) exit 1 ;;
+    esac ;;
+  read*)
+    case "\${OP_SERVICE_ACCOUNT_TOKEN:-}" in ops_RUNNER|ops_RUNNER_ENV) echo '$SECRET' ;; *) exit 1 ;; esac ;;
+esac
 SH
 cat > "$tmp/bin/security" <<'SH'
 #!/bin/bash
 echo "security $*" >> "$STUB_LOG"
-[[ "$1" == find-generic-password ]] && echo ops_TESTTOKEN
+[[ "$1" == find-generic-password ]] && echo "${STUB_KEYCHAIN_TOKEN:-ops_RUNNER}"
 exit 0
 SH
 cat > "$tmp/bin/curl" <<SH
@@ -144,12 +156,13 @@ pass "no guest boots without egress isolation"
 echo 'ALLOW_SHARED_NETWORK=1' >> "$HOME/.config/fleet-runner/sf-mini-relay.env"
 echo 'ALLOW_SHARED_NETWORK=1' >> "$HOME/.config/fleet-runner/dogpatch-mini-cloud.env"
 : > "$STUB_LOG"
-"$HOME/.local/bin/fleet-runner-job" sf-mini-relay 2> "$tmp/job.err"
+OP_SERVICE_ACCOUNT_TOKEN=ops_WORKER OP_SESSION_test=sess "$HOME/.local/bin/fleet-runner-job" sf-mini-relay 2> "$tmp/job.err"
 grep -q "tart TART_HOME=$ext/fleet-runner/tart-home clone ghcr.io/cirruslabs/macos-sequoia-xcode:16.4 fleet-sf-mini-relay-job" "$STUB_LOG" || fail "guest not cloned on the external drive"
 grep -q "run --no-graphics.*--dir input:$ext/fleet-runner/slots/sf-mini-relay/input:ro fleet-sf-mini-relay-job" "$STUB_LOG" || fail "guest not started with read-only staging"
 grep -qx "guest received jit=$JIT" "$STUB_LOG.jit" || fail "JIT config did not reach the guest on stdin"
 grep -q 'security find-generic-password -s fleet-runner-op' "$STUB_LOG" || fail "op token not read from Keychain"
-grep -q 'op read op://Worker Nodes/Fleet Runner GitHub/credential token=set' "$STUB_LOG" || fail "GitHub credential not read with op"
+grep -q 'op read op://Fleet Runners/Fleet Runner GitHub/credential token=ops_RUNNER session=none' "$STUB_LOG" || fail "GitHub credential not read from the runner vault with the runner-only token"
+if grep -q 'token=ops_WORKER' "$STUB_LOG"; then fail "shared Worker Nodes token used for the runner credential"; fi
 grep -q 'curl auth via stdin' "$STUB_LOG" || fail "credential not sent on stdin"
 jq -e '.labels == ["self-hosted","macOS","ARM64","sf-mini-relay"] and (.name | startswith("sf-mini-relay-"))' "$STUB_LOG.body" >/dev/null || fail "wrong runner labels: $(cat "$STUB_LOG.body")"
 grep -q 'repos/AgentWorkforce/relay-app/actions/runners/generate-jitconfig' "$STUB_LOG" || fail "not registered per repo"
@@ -168,10 +181,10 @@ grep -q 'installdependencies.sh' "$STUB_LOG" || fail "Linux runner dependencies 
 pass "Linux guest slot uses Linux labels"
 
 : > "$STUB_LOG"
-if STUB_JOB_RC=3 OP_SERVICE_ACCOUNT_TOKEN=ops_ENV "$HOME/.local/bin/fleet-runner-job" sf-mini-relay 2>/dev/null; then fail "failed job reported success"; fi
+if STUB_JOB_RC=3 FLEET_RUNNER_OP_TOKEN=ops_RUNNER_ENV "$HOME/.local/bin/fleet-runner-job" sf-mini-relay 2>/dev/null; then fail "failed job reported success"; fi
 grep -q 'curl.*-X DELETE.*actions/runners/42' "$STUB_LOG" || fail "failed runner registration not removed"
 grep -q "tart .*delete fleet-sf-mini-relay-job" "$STUB_LOG" || fail "guest not deleted after failure"
-if grep -q 'security find-generic-password' "$STUB_LOG"; then fail "Keychain used although OP_SERVICE_ACCOUNT_TOKEN was set"; fi
+if grep -q 'security find-generic-password' "$STUB_LOG"; then fail "Keychain used although FLEET_RUNNER_OP_TOKEN was set"; fi
 grep -q 'idle last job failed' "$ext/fleet-runner/state/sf-mini-relay.state"
 pass "a failed job still deletes its guest and its registration"
 
@@ -179,6 +192,25 @@ pass "a failed job still deletes its guest and its registration"
 if WORKER_EXTERNAL_VOLUME=$tmp/unplugged "$HOME/.local/bin/fleet-runner-job" sf-mini-relay 2>/dev/null; then fail "ran with the drive unplugged"; fi
 if grep -q '^tart\|^curl' "$STUB_LOG"; then fail "touched tart or GitHub without the drive"; fi
 pass "no job without the external drive"
+
+echo "=== runner vault separation ==="
+if runner_sh add-slot shared-slot --repo A/b --op-ref "op://Worker Nodes/Fleet Runner GitHub/credential" >/dev/null 2>&1; then fail "slot accepted a Worker Nodes OP_REF"; fi
+cp "$HOME/.config/fleet-runner/dogpatch-mini-cloud.env" "$HOME/.config/fleet-runner/shared-slot.env"
+sed -i.bak 's|^OP_REF=.*|OP_REF="op://Worker Nodes/x/credential"|' "$HOME/.config/fleet-runner/shared-slot.env"
+: > "$STUB_LOG"
+out=$("$HOME/.local/bin/fleet-runner-job" shared-slot 2>&1) && fail "wrapper ran a slot whose OP_REF is in Worker Nodes"
+grep -q "must not point at the shared 'Worker Nodes' vault" <<< "$out" || fail "wrong error: $out"
+if grep -q '^op \|^tart' "$STUB_LOG"; then fail "wrapper touched op or tart for a Worker Nodes OP_REF"; fi
+rm -f "$HOME/.config/fleet-runner/shared-slot.env"*
+out=$(runner_sh verify-op-token) || fail "runner-only token rejected"
+grep -q "Runner token OK" <<< "$out" || fail "verify output: $out"
+for bad in ops_WORKER ops_BROAD notatoken; do
+  if STUB_KEYCHAIN_TOKEN=$bad runner_sh verify-op-token >/dev/null 2>&1; then fail "verify-op-token accepted $bad"; fi
+done
+out=$(STUB_KEYCHAIN_TOKEN=ops_EXTRA runner_sh verify-op-token) || fail "extra-vault token rejected"
+grep -q 'WARNING: the runner token can also read: Other' <<< "$out" || fail "no least-privilege warning"
+if FLEET_RUNNER_VAULT="Fleet Runners" WORKER_TOKENS_VAULT="Fleet Runners" bash "$root/install/worker-tokens.sh" >/dev/null 2>&1; then fail "worker-tokens read the runner vault"; fi
+pass "runner credentials only from the runner vault with the runner-only token; Worker Nodes refused both ways"
 
 echo "=== cleanup ==="
 mkdir -p "$ext/fleet-runner/tart-home/vms/fleet-old-job" "$ext/fleet-runner/tart-home/vms/fleet-base-keep"

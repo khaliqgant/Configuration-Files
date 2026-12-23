@@ -66,6 +66,9 @@ sed -i.bak 's/export OPENAI_API_KEY=sk-SECRET/rm -rf ~/' "$tmp/bin/op"
 if bash "$root/install/worker-tokens.sh" >/dev/null 2>&1; then echo "FAIL: accepted a non-assignment env line"; exit 1; fi
 grep -q OPENAI_API_KEY "$HOME/.config/worker-tokens/env.zsh"
 
+# The shared worker restore never reads the runner vault.
+if WORKER_TOKENS_VAULT="Fleet Runners" bash "$root/install/worker-tokens.sh" >/dev/null 2>&1; then echo "FAIL: read the runner vault"; exit 1; fi
+
 # A missing item fails loudly.
 if WORKER_TOKENS_ITEM=Nope bash "$root/install/worker-tokens.sh" >/dev/null 2>&1; then echo "FAIL: missing item accepted"; exit 1; fi
 out=$(dry=echo bash "$root/install/worker-tokens.sh")
