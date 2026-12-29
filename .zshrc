@@ -158,3 +158,27 @@ claude() {
 }
 
 path=("$HOME/.local/bin" "$HOME/.composal/bin" "$HOME/.codeium/windsurf/bin" $path)
+
+[[ -d "$HOME/.stripe/bin" ]] && path=("$HOME/.stripe/bin" $path)
+
+# Activate mise again so its tools win over the PATH entries added above
+if (( $+commands[mise] )); then eval "$(mise activate zsh)"; fi
+[[ -d "$HOME/.bun/bin" ]] && path=("$HOME/.bun/bin" $path)
+
+# Keep Ollama models loaded between requests
+export OLLAMA_KEEP_ALIVE="-1"
+
+# grok
+if [[ -d "$HOME/.grok/bin" ]]; then
+  path=("$HOME/.grok/bin" $path)
+  fpath=("$HOME/.grok/completions/zsh" $fpath)
+  autoload -Uz compinit && compinit -C
+fi
+
+# Agent Relay sessions MCP token (macOS keychain, then a mode-0600 file; never stored here)
+if (( $+commands[security] )); then
+  _arst="$(security find-generic-password -s agent-relay-sessions -w 2>/dev/null)"
+  [[ -n "$_arst" ]] && export AGENT_RELAY_SESSIONS_TOKEN="$_arst"
+  unset _arst
+fi
+[ -z "${AGENT_RELAY_SESSIONS_TOKEN:-}" ] && [ -r "$HOME/.config/agent-relay/sessions-token" ] && export AGENT_RELAY_SESSIONS_TOKEN="$(cat "$HOME/.config/agent-relay/sessions-token")"
