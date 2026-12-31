@@ -363,10 +363,15 @@ if ls "$HOME"/.config/fleet-runner/*.env >/dev/null 2>&1; then
 fi
 
 if launchctl list 2>/dev/null | grep -q com.khaliqgant.aw-disk-cleanup; then
-    pass "aw-disk-cleanup LaunchAgent loaded"
-else
-    miss "aw-disk-cleanup LaunchAgent not loaded (bash launchd/install-aw-disk-cleanup.sh)"
+    miss "Conflicting legacy cleanup loaded; migrate using launchd/README.md"
 fi
+for job in worker-cache-cleanup worker-shell-watchdog; do
+    if launchctl list 2>/dev/null | grep -q "com.khaliqgant.$job"; then
+        pass "$job LaunchAgent loaded"
+    else
+        warn "$job not enabled (see launchd/README.md; staging does not enable jobs)"
+    fi
+done
 fi
 
 # ─── 9. Services ─────────────────────────────────────────────────────────────

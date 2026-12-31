@@ -4,3 +4,5 @@ config/karabiner/automatic_backups
 .env
 .env.*
 .secrets.zsh
+.test-tmp/
+__pycache__/

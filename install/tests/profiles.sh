@@ -22,9 +22,10 @@ done
 for step in "pmset -a sleep 0" "autorestart 1" "setremotelogin on" "com.apple.screensharing" \
     "vault 'Worker Nodes'" "agent-relay" "aside skills install" \
     "agentrelay.com/cloud/api/v1/mcp/shared-sessions" "Aside and sign in with Google" \
-    "install-aw-disk-cleanup.sh" "MACHINE_PROFILE=worker" "external-drive workspace" "brew bundle install --no-upgrade" "mise install"; do
+    "worker-cache-cleanup" "worker-shell-watchdog" "MACHINE_PROFILE=worker" "external-drive workspace" "brew bundle install --no-upgrade" "mise install"; do
     has "$worker" "$step" worker
 done
+lacks "$worker" "install-aw-disk-cleanup.sh" worker
 # Tokens are restored before repositories are cloned.
 tokens_line=$(grep -n "restoring worker tokens" <<< "$worker" | cut -d: -f1)
 repos_line=$(grep -n "cloning my repos" <<< "$worker" | cut -d: -f1)
@@ -49,7 +50,7 @@ has "$default" "Brewfile.base Brewfile.coordinator" coordinator
 for step in "cp -R iterm/fonts" "mackup restore" "defaults write com.apple.dock tilesize"; do
     has "$default" "$step" coordinator
 done
-for step in "pmset" "Worker Nodes" "aside skills install" "install-aw-disk-cleanup.sh"; do
+for step in "pmset" "Worker Nodes" "aside skills install" "worker-cache-cleanup"; do
     lacks "$default" "$step" coordinator
 done
 

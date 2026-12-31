@@ -32,6 +32,7 @@ bash "$SCRIPT_DIR/worker-prune.sh"
 bash "$SCRIPT_DIR/aside-setup.sh"
 bash "$SCRIPT_DIR/worker-runner.sh"
 bash "$SCRIPT_DIR/worker-workspace.sh"
+python3 -m unittest discover -s "$SCRIPT_DIR" -p 'test_worker_jobs.py' -v
 
 echo ""
 echo "========================================"

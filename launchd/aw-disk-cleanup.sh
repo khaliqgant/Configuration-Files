@@ -39,6 +39,13 @@ env_value() {
     tail -1 | sed -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
 }
 device_of() { df -P "$1" 2>/dev/null | awk 'NR==2{print $1}'; }
+# The legacy whole-worktree/scratch policy conflicts with cache-only workers.
+# Keep this before ALL commands that can delete or launch a cleanup subprocess.
+profile=${MACHINE_PROFILE:-$(env_value MACHINE_PROFILE)}
+case "$profile" in
+  ''|coordinator) ;;
+  *) log 'Legacy aw-disk-cleanup refused for worker/unknown profile; migrate to worker-cache-cleanup (launchd/README.md)'; exit 0 ;;
+esac
 is_internal() {
   local dev m
   dev=$(device_of "$1"); [ -n "$dev" ] || return 0

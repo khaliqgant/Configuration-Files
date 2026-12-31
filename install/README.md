@@ -48,7 +48,7 @@ Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without 
 | `workspace` | `worker-workspace.sh`: checks `WORKER_EXTERNAL_VOLUME` is a mounted external drive, creates `WORKER_PROJECTS_DIR` (default `<drive>/Projects`), `<drive>/agent-tmp` and `<drive>/caches`, and writes the worker-node rules into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` |
 | `worker-tokens` | `worker-tokens.sh`: GitHub CLI and git credentials, SSH key, Agent Relay workspace and API keys from 1Password (see below) |
 | `shell` `vim` `mise` `repos` `npms` `pip` `gem` `cli-tools` | the same as the coordinator |
-| `disk-cleanup` | `launchd/install-aw-disk-cleanup.sh` (see launchd/README.md) |
+| `worker-jobs` | `worker-jobs.sh`: stages weekly cache-only cleanup and a shell watchdog; separate enablement and legacy migration required (see launchd/worker-jobs.md) |
 | `agent-relay` | `agent-relay.sh`: Agent Relay Desktop from the checksum-verified release, the `agent-relay` CLI, the setting-up-agent-relay-desktop skill for Claude Code and Codex, and the device sign-in link |
 | `aside` | `aside-setup.sh`: Aside CLI, `aside skills install`, the hosted Agent Relay MCP server (`https://agentrelay.com/cloud/api/v1/mcp/shared-sessions`, auth auto) and the sign-in checklist |
 
@@ -68,7 +68,7 @@ Fonts, Terminal settings, desktop macOS preferences, Mackup and app setup are sk
 - **Where agents work:** repositories and worktrees go under `WORKER_PROJECTS_DIR`, and scratch goes under `<drive>/agent-tmp`. Worker shells (`zshes/worker.zsh`, loaded by `.zshrc`) point `TMPDIR` and the npm, uv, bun and pnpm caches at the drive, and add `wp` to jump to the workspace. Nothing goes under `~/Projects`, `~/Sites`, `/tmp` or `/private/tmp` on the internal disk. If the drive is not mounted, agents stop and report it instead of falling back to the internal disk.
 - **Cleaning up:** when a task ends, agents push what they need, `git worktree remove` their worktrees, delete their scratch and temp files, and stop the processes they started.
 - **How agents learn the rule:** the `workspace` step writes it as a managed block into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, replaced on every run. The rest of each file is kept.
-- **Backstop:** the `aw-disk-cleanup` LaunchAgent runs 4 times a day on both drives (see launchd/README.md).
+- **Backstop:** once enabled, weekly cache-only cleanup removes allowlisted rebuildable folders after ten days of inactivity on the pinned external drive. The watchdog reports shell stalls through Relay. See [installation and legacy migration](../launchd/worker-jobs.md); the old whole-worktree cleanup must be disabled on workers.
   - It removes clean worktrees idle for 6 hours (12 under `/private/tmp`) from `~/Projects` and every mounted external drive.
   - It deletes agent scratch idle for 7 days.
   - It never touches dirty or locked worktrees, and committed branches stay in their clones.
@@ -140,7 +140,7 @@ The LaunchAgent `com.khaliqgant.fleet-runner.<slot>` restarts it after each job,
 
 **Host deny list.** Runners skip hosts in `WORKER_RUNNER_DENY_HOSTS` (default `finn-mini`, while iOS work runs there). Override this with `--force-runner` or `WORKER_RUNNER_FORCE=1` in `~/.config/machine-profile.env`.
 
-**Storage.** Tart images and clones (`TART_HOME`), staging, tmp and caches live under `$WORKER_EXTERNAL_VOLUME/fleet-runner`. The installer and every job refuse a path on the internal disk and do nothing while the drive is unmounted. `launchd/aw-disk-cleanup.sh` runs `fleet-runner-job --cleanup`. That deletes leftover job guests and staging when no job is running, and prunes Tart caches older than 14 days. Guest images are kept.
+**Storage.** Tart images and clones (`TART_HOME`), staging, tmp and caches live under `$WORKER_EXTERNAL_VOLUME/fleet-runner`. The installer and every job refuse a path on the internal disk and do nothing while the drive is unmounted. The worker cache-only schedule does not run `fleet-runner-job --cleanup`; runner storage maintenance is separate. Do not re-enable legacy `aw-disk-cleanup` for this purpose.
 
 **Credentials.** The GitHub credential is a fine-grained token limited to one repository with Administration read/write, so it can create runners. Because it can administer a repository, it is kept apart from everything ordinary workers can read:
 

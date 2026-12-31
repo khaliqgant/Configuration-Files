@@ -43,8 +43,10 @@ This Mac is a worker node. These rules always apply:
 - **Always clean up.** When a task ends, push what you need, then \`git worktree remove\`
   your worktrees, delete the scratch directories and temporary files you created, and stop
   processes you started.
-- The scheduled \`aw-disk-cleanup\` job also removes clean worktrees idle for 6 hours and
-  scratch idle for 7 days on both drives. It is a backstop, not a substitute.
+- Once explicitly enabled, the weekly \`worker-cache-cleanup\` job removes only allowlisted
+  rebuildable folders in worktrees with no activity for at least 10 days on this drive.
+  It preserves worktrees, reports, evidence and scratch. See launchd/README.md for migration
+  from the incompatible legacy \`aw-disk-cleanup\` job and for the shell watchdog.
 $end
 EOF
 }

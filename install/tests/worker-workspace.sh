@@ -93,7 +93,8 @@ mkdir -p "$vols/T7/agent-tmp/old-scratch" "$vols/T7/agent-tmp/new-scratch" "$vol
 touch -t "$old" "$vols/T7/agent-tmp/old-scratch" "$vols/T7/agent-tmp/tmp/old-file-dir"
 touch "$vols/T7/agent-tmp/new-scratch/work"
 
-log=$(AW_VOLUMES_DIR=$vols AW_INTERNAL_MOUNTS=$tmp/no-such-mount AW_DATA_VOL=/ bash "$root/launchd/aw-disk-cleanup.sh" 2>&1)
+# The old policy is coordinator-only; exercise that compatibility path explicitly.
+log=$(MACHINE_PROFILE=coordinator AW_VOLUMES_DIR=$vols AW_INTERNAL_MOUNTS=$tmp/no-such-mount AW_DATA_VOL=/ bash "$root/launchd/aw-disk-cleanup.sh" 2>&1)
 grep -q "worktree roots: .*Paris Drive" <<< "$log" || fail "external drive not swept: $log"
 grep -q "fleet-a" <<< "$(grep 'worktree roots' <<< "$log")" && fail "runner volume swept"
 for gone in "$HOME/Projects/AgentWorkforce/relay-worktrees/old-clean" "$vols/Paris Drive/RelayWork/agent/cloud-wt/old-clean-ext" "$vols/T7/Projects/infra-wt/old"; do
