@@ -1,12 +1,10 @@
 # launchd — scheduled local jobs
 
-Workers now use [weekly cache-only cleanup and the shell watchdog](worker-jobs.md).
-Read that guide for staging, safety boundaries, Relay delivery and migration.
+Workers can also stage [weekly cache-only cleanup and a shell watchdog](worker-jobs.md).
+These additions do not change the existing job below. The guide describes the
+policy conflict and options for a separately approved migration.
 
 ## aw-disk-cleanup
-
-**Legacy coordinator-only policy. Do not install on workers.** The guide above
-supersedes historical worker deployment notes below.
 
 **Safe** disk reclamation for the AgentWorkforce Macs. Runs 4x/day at **09:00, 13:00, 17:00,
 21:00** via a per-user LaunchAgent (bumped from once-daily on 2026-08-18 — worktree backlog
@@ -73,4 +71,4 @@ launchctl bootout gui/$(id -u)/com.khaliqgant.aw-disk-cleanup        # disable
 
 Deployed on: this Mac, sf-mini, finn-mini.
 
-Worker bootstrap now stages the replacement jobs (step `worker-jobs`) instead.
+New worker Macs get it from `bash install/run.sh --profile=worker` (step `disk-cleanup`).

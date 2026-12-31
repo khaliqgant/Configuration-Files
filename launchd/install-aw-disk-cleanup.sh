@@ -5,11 +5,6 @@
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SRC_DIR/../install/lib/profile.sh"
-if [[ $(resolve_profile "") == worker ]]; then
-    echo 'Legacy cleanup conflicts with worker cache-only policy. See launchd/README.md.' >&2
-    exit 1
-fi
 LABEL="com.khaliqgant.aw-disk-cleanup"
 BIN="$HOME/.local/bin/aw-disk-cleanup.sh"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"

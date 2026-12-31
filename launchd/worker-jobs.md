@@ -1,7 +1,8 @@
 # Worker cache cleanup and shell watchdog
 
 Worker bootstrap uses `install/worker-jobs.sh` to **stage**, never enable, these
-per-user LaunchAgents. They replace the legacy `aw-disk-cleanup` policy on workers.
+additional per-user LaunchAgents. Existing `aw-disk-cleanup` behavior, its installer,
+worker bootstrap step, checks, workspace rules and runner cleanup remain unchanged.
 `install/worker-prune.sh` still only audits/removes coordinator apps.
 
 | Job | Schedule (local time) | Behavior |
@@ -91,7 +92,30 @@ incidents are limited to one per hour. Do not erase state to retry: that loses
 deduplication. `worker-shell-watchdog.log` records health/delivery status without
 command output, credentials or response bodies.
 
-## Stage, review and migrate
+## Existing cleanup conflict and policy options
+
+`aw-disk-cleanup` is documented as deployed on sf-mini and finn-mini. It runs four
+times daily, removes whole clean worktrees after six idle hours (twelve under
+`/private/tmp`), removes scratch after seven days, cleans global/external caches,
+and invokes runner guest/cache cleanup. Those actions are broader and earlier
+than this new job's ten-day, external-drive, cache-only limits. The two jobs have
+independent locks, so their runs can overlap. The new job's safeguards do not
+constrain the existing job or guarantee machine-wide report/evidence retention.
+
+**This PR does not disable, narrow, replace or reconfigure the existing job.**
+Khaliq can choose a separately approved policy before the new cleanup is enabled:
+
+| Option | Consequence / follow-up |
+| --- | --- |
+| Keep the existing policy | Existing whole-worktree/scratch deletion remains active. Leave the new cleanup staged while deciding whether it adds useful coverage; the watchdog can be enabled independently. |
+| Narrow the existing job | A separate change can exclude the new cleanup's worktrees or remove its whole-worktree/scratch phases, while retaining global caches and runner guest maintenance. Review overlap, evidence retention and schedules together. |
+| Disable the existing job | The new weekly job does not replace global cache, scratch or runner guest maintenance. Decide explicitly whether to stop those functions or provide separately reviewed replacements. |
+
+No option is selected or executed here. Any change to a deployed job requires
+explicit authorization and an idle maintenance window. Updating this repository
+alone does not update copies already installed on workers.
+
+## Stage and review
 
 These are **operator instructions**, not steps executed by tests or this PR.
 Requirements: macOS worker profile, Homebrew `python@3.13`, Git, lsof, diskutil,
@@ -123,29 +147,16 @@ The user must have a live launchd GUI domain; these jobs do not run before login
    /opt/homebrew/bin/python3.13 "$HOME/.local/lib/worker-jobs/worker_cleanup.py" --volume /Volumes/T7 --volume-uuid EXPECTED-VOLUME-UUID --state-dir "$HOME/.local/state/configuration-files/worker-jobs" --dry-run
    ```
 
-4. **Resolve the conflicting old job before enabling the replacements.**
-   `aw-disk-cleanup` removes entire worktrees after six hours, scratch after seven
-   days and other caches. Inspect its plist and
-   `launchctl print gui/$(id -u)/com.khaliqgant.aw-disk-cleanup` first. If running,
-   arrange a maintenance window; do not interrupt another agent or assume that
-   unloading an active deletion is safe. When idle, disable/unload it and archive
-   its plist so it cannot restart at login:
-
-   ```sh
-   launchctl disable "gui/$(id -u)/com.khaliqgant.aw-disk-cleanup"
-   launchctl bootout "gui/$(id -u)/com.khaliqgant.aw-disk-cleanup"
-   mkdir -p "$HOME/.local/state/configuration-files/worker-jobs/legacy"
-   mv "$HOME/Library/LaunchAgents/com.khaliqgant.aw-disk-cleanup.plist" "$HOME/.local/state/configuration-files/worker-jobs/legacy/"
-   ```
-
-   Run these only if the old job exists; preserve any existing archive. Updating
-   the repo does **not** update an installed copy. The updated legacy script and
-   installer refuse workers. `install/check.sh` flags a still-loaded legacy job.
-5. Once approved for that machine, copy both reviewed staged plists to
+4. Review the policy options above with Khaliq before enabling the additional
+   cleanup. The new staging script makes no changes to the existing job. Its
+   current state can be inspected read-only with
+   `launchctl print gui/$(id -u)/com.khaliqgant.aw-disk-cleanup`.
+5. Once a specific new job is approved for that machine, copy its reviewed plist to
    `~/Library/LaunchAgents`, then `launchctl bootstrap "gui/$(id -u)" <plist>` for
-   each. Neither has `RunAtLoad`; they start on their schedule. Disable with
+   that job. Neither has `RunAtLoad`; they start on their schedule. Disable with
    `launchctl bootout "gui/$(id -u)/<label>"` and archive its plist. Verify with
-   `launchctl print` and `bash install/check.sh`. Review a healthy watchdog tick
+   `launchctl print`; the existing `install/check.sh` retains its original checks.
+   Review a healthy watchdog tick
    locally and arrange a separately authorized delivery test. Do not hang
    production shells to test alerts.
 

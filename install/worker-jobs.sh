@@ -41,4 +41,4 @@ done
 "$python" "$root/launchd/worker_jobs.py" --home "$HOME" --python "$python" \
     --volume "$volume" --volume-uuid "$uuid" --op "$op" --token-ref "$token_ref" \
     --endpoint "$endpoint" --output "$stage"
-echo "Staged plists in $stage. Nothing enabled. Follow the legacy migration and enablement steps in launchd/README.md."
+echo "Staged plists in $stage. Nothing enabled; existing cleanup unchanged. Review policy choices in launchd/worker-jobs.md before enabling the additional cleanup."

@@ -274,12 +274,19 @@ class Fixtures(unittest.TestCase):
             return f"{pid}\n".encode() if argv[0].endswith("ps") else f"p{pid}\0n/elsewhere\0".encode()
         cleanup.processes_idle(root, idle)
 
-    def test_legacy_worker_guard_before_cleanup(self):
-        env = dict(self.env, MACHINE_PROFILE="worker", MACHINE_PROFILE_ENV=os.devnull)
-        result = subprocess.run(["bash", str(ROOT / "launchd/aw-disk-cleanup.sh")],
+    def test_new_jobs_dry_run_preserves_existing_launchagent(self):
+        home = self.base / "home"
+        agents = home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        existing = agents / "com.khaliqgant.aw-disk-cleanup.plist"
+        existing.write_text("existing schedule must remain unchanged")
+        env = dict(self.env, HOME=str(home), MACHINE_PROFILE="worker", MACHINE_PROFILE_ENV=os.devnull)
+        result = subprocess.run(["bash", str(ROOT / "install/worker-jobs.sh"), "--dry-run"],
                                 env=env, capture_output=True, text=True, check=True)
-        self.assertIn("refused", result.stdout)
-        self.assertNotIn("=== aw-disk-cleanup start", result.stdout)
+        self.assertIn("no enablement", result.stdout)
+        self.assertEqual(existing.read_text(), "existing schedule must remain unchanged")
+        self.assertEqual(list(agents.iterdir()), [existing])
+        self.assertFalse((home / ".local").exists())
 
 
 class WatchdogTests(unittest.TestCase):

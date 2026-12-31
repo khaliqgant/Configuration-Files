@@ -22,10 +22,10 @@ done
 for step in "pmset -a sleep 0" "autorestart 1" "setremotelogin on" "com.apple.screensharing" \
     "vault 'Worker Nodes'" "agent-relay" "aside skills install" \
     "agentrelay.com/cloud/api/v1/mcp/shared-sessions" "Aside and sign in with Google" \
-    "worker-cache-cleanup" "worker-shell-watchdog" "MACHINE_PROFILE=worker" "external-drive workspace" "brew bundle install --no-upgrade" "mise install"; do
+    "install-aw-disk-cleanup.sh" "worker-cache-cleanup" "worker-shell-watchdog" \
+    "MACHINE_PROFILE=worker" "external-drive workspace" "brew bundle install --no-upgrade" "mise install"; do
     has "$worker" "$step" worker
 done
-lacks "$worker" "install-aw-disk-cleanup.sh" worker
 # Tokens are restored before repositories are cloned.
 tokens_line=$(grep -n "restoring worker tokens" <<< "$worker" | cut -d: -f1)
 repos_line=$(grep -n "cloning my repos" <<< "$worker" | cut -d: -f1)
@@ -50,7 +50,7 @@ has "$default" "Brewfile.base Brewfile.coordinator" coordinator
 for step in "cp -R iterm/fonts" "mackup restore" "defaults write com.apple.dock tilesize"; do
     has "$default" "$step" coordinator
 done
-for step in "pmset" "Worker Nodes" "aside skills install" "worker-cache-cleanup"; do
+for step in "pmset" "Worker Nodes" "aside skills install" "install-aw-disk-cleanup.sh" "worker-cache-cleanup"; do
     lacks "$default" "$step" coordinator
 done
 
@@ -73,6 +73,10 @@ done
 resumed=$(bash install/run.sh --dry-run --profile=worker --from=aside 2>&1)
 lacks "$resumed" "restoring worker tokens" "--from=aside"
 has "$resumed" "aside skills install" "--from=aside"
+cleanup_resumed=$(bash install/run.sh --dry-run --profile=worker --from=disk-cleanup 2>&1)
+has "$cleanup_resumed" "install-aw-disk-cleanup.sh" "--from=disk-cleanup"
+has "$cleanup_resumed" "worker-cache-cleanup" "--from=disk-cleanup"
+lacks "$cleanup_resumed" "restoring worker tokens" "--from=disk-cleanup"
 for script in apps.sh check.sh; do
     if bash "install/$script" --profile=laptop >/dev/null 2>&1; then fail "$script accepted --profile=laptop"; else pass "$script rejects --profile=laptop"; fi
 done

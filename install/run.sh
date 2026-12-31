@@ -40,9 +40,9 @@ export MACHINE_PROFILE=$profile
 # The coordinator is the interactive desktop Mac. A worker is a headless agent Mac mini:
 # it skips the UI-only steps (fonts, terminal, mackup, app-setup), uses headless macOS
 # defaults, restores worker tokens before cloning repositories, and adds Agent Relay,
-# Aside, and stages cache cleanup/watchdog LaunchAgents for separate enablement.
+# Aside and the disk cleanup LaunchAgent. Additional worker jobs are staged only.
 if [[ "$profile" == worker ]]; then
-    steps=(apps worker-defaults workspace worker-tokens shell vim mise repos npms pip gem cli-tools worker-jobs agent-relay aside)
+    steps=(apps worker-defaults workspace worker-tokens shell vim mise repos npms pip gem cli-tools disk-cleanup worker-jobs agent-relay aside)
     # Opt-in: self-hosted GitHub Actions runners in disposable Tart guests.
     [[ $runner -eq 0 ]] || steps+=(runner)
 else
@@ -202,8 +202,17 @@ if should_run app-setup; then
     bash app_setup.sh
 fi
 
+if should_run disk-cleanup; then
+    echo "installing the aw-disk-cleanup LaunchAgent"
+    if [[ -n "$dry" ]]; then
+        echo "bash ../launchd/install-aw-disk-cleanup.sh"
+    else
+        bash ../launchd/install-aw-disk-cleanup.sh
+    fi
+fi
+
 if should_run worker-jobs; then
-    echo "staging worker cleanup and shell watchdog jobs"
+    echo "staging additional worker cleanup and shell watchdog jobs"
     bash worker-jobs.sh
 fi
 
