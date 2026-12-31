@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Machine profile helpers, sourced by install/run.sh, install/apps.sh, install/check.sh
-# and install/worker-prune.sh.
+# and install/worker-prune.sh / install/worker-jobs.sh. Worker jobs accept nonsecret
+# WORKER_EXTERNAL_VOLUME, WORKER_VOLUME_UUID and WORKER_RELAY_TOKEN_REF settings.
+# The latter is only an op:// reference; credentials are never stored here.
 #
 # Profiles:
 #   coordinator  the interactive desktop Mac (default; base + coordinator packages)

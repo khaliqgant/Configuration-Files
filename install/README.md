@@ -49,6 +49,7 @@ Preview it first with `bash install/run.sh --profile=worker --dry-run`. Without 
 | `worker-tokens` | `worker-tokens.sh`: GitHub CLI and git credentials, SSH key, Agent Relay workspace and API keys from 1Password (see below) |
 | `shell` `vim` `mise` `repos` `npms` `pip` `gem` `cli-tools` | the same as the coordinator |
 | `disk-cleanup` | `launchd/install-aw-disk-cleanup.sh` (see launchd/README.md) |
+| `worker-jobs` | `worker-jobs.sh`: stages additional weekly cache-only cleanup and a shell watchdog; existing cleanup stays unchanged, and enablement needs a policy decision (see launchd/worker-jobs.md) |
 | `agent-relay` | `agent-relay.sh`: Agent Relay Desktop from the checksum-verified release, the `agent-relay` CLI, the setting-up-agent-relay-desktop skill for Claude Code and Codex, and the device sign-in link |
 | `aside` | `aside-setup.sh`: Aside CLI, `aside skills install`, the hosted Agent Relay MCP server (`https://agentrelay.com/cloud/api/v1/mcp/shared-sessions`, auth auto) and the sign-in checklist |
 

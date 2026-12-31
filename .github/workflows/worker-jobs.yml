@@ -1,0 +1,25 @@
+name: Worker jobs
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Fixture-only cleanup and watchdog tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -m unittest discover -s install/tests -p test_worker_jobs.py -v
+      - name: Profile dry-run tests
+        run: bash install/tests/profiles.sh

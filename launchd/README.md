@@ -1,5 +1,9 @@
 # launchd — scheduled local jobs
 
+Workers can also stage [weekly cache-only cleanup and a shell watchdog](worker-jobs.md).
+These additions do not change the existing job below. The guide describes the
+policy conflict and options for a separately approved migration.
+
 ## aw-disk-cleanup
 
 **Safe** disk reclamation for the AgentWorkforce Macs. Runs 4x/day at **09:00, 13:00, 17:00,
